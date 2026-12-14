@@ -82,6 +82,16 @@ main.wide { max-width: none; }
 .tag.on { background: var(--accent); border-color: var(--accent); color: #fff; }
 .acc-items .tag { margin: 3px 4px 0 0; }
 @media (max-width: 900px) { .acc { grid-template-columns: 70px minmax(0, 1fr) minmax(0, 1fr); } .acc-main { grid-column: 2 / -1; } .acc-items { grid-column: 1 / -1; } }
+.bc-table td, .bc-table th { padding: 5px 7px; }
+.bmeter { position: relative; height: 8px; background: var(--surface-2); border-radius: 4px; overflow: visible; margin: 3px 0; min-width: 120px; }
+.bmeter i { display: block; height: 100%; background: var(--s1); border-radius: 4px; max-width: 100%; }
+.bmeter i.fast { background: var(--warn); } .bmeter i.over { background: var(--crit); }
+.bmeter b { position: absolute; top: -3px; width: 2px; height: 14px; background: var(--text); opacity: .55; }
+.st { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 10px; border: 1px solid var(--line); white-space: nowrap; }
+.st-critical { border-color: var(--crit); color: var(--crit-text); } .st-warning { border-color: var(--warn); } .st-good { border-color: var(--good); color: var(--good-text); }
+.feed { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
+.feed > div { background: var(--surface-2); border-radius: 8px; padding: 10px 12px; }
+.feed ul { margin: 6px 0 0; padding-left: 18px; }
 body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--surface); }
 #toast { position: fixed; right: max(16px, env(safe-area-inset-right, 0px)); bottom: calc(16px + env(safe-area-inset-bottom, 0px)); max-width: min(420px, calc(100% - 32px)); background: var(--text); color: var(--surface); padding: 10px 14px; border-radius: 8px; font-size: 13px; z-index: 20; white-space: pre-line; }
 select:disabled { opacity: .75; }
@@ -172,7 +182,8 @@ const ACC_DEPTS = ["短租處", "房管處", "業務處", "工程處", "營運�
 const OPS_SUB = ["管理處", "資訊處", "財務處", "投資處", "公關處"];      // 預算系統的營運中心五處 → 會計「營運處」
 const budDeptOf = d => OPS_SUB.indexOf(d) >= 0 ? "營運處" : d;
 const ALL_UNITS = ACC_DEPTS.concat(OPS_SUB);                         // 會計五處＋營運中心子處（子處只有預算，實際需匯入時標註）
-const DEFAULT_GROUPS = { "引流處": ["公關處"], "營收處": ["業務處", "短租處", "房管處", "工程處"], "營運中心": ["營運處"] };
+const DEFAULT_GROUPS = { "營收處": ["業務處", "短租處", "房管處", "工程處"], "營運處": ["營運處"] };   // 營運處＝公關、投資、財務、資訊、管理五處合計
+const GROUP_NOTE = { "營收處": "業務處、短租處、房管處、工程處", "營運處": "公關處、投資處、財務處、資訊處、管理處" };
 // 實際／預算的「來源部門」展開：營運處＝營運處本身＋五個子處
 const srcOf = d => d === "營運處" ? ["營運處"].concat(OPS_SUB) : [d];
 const srcSet = depts => { const s = {}; depts.forEach(d => srcOf(d).forEach(x => { s[x] = 1; })); return s; };
@@ -180,8 +191,10 @@ const ROLES = [
   { id: "ceo", name: "執行長", all: true }, { id: "coo", name: "營運長", all: true }, { id: "fin", name: "財務／會計", all: true },
   { id: "d-短租處", name: "短租處 處長", dept: "短租處" }, { id: "d-房管處", name: "房管處 處長", dept: "房管處" },
   { id: "d-業務處", name: "業務處 處長", dept: "業務處" }, { id: "d-工程處", name: "工程處 處長", dept: "工程處" },
-  { id: "d-公關處", name: "公關處（引流處）處長", dept: "公關處" },
-  { id: "d-營運處", name: "營運處（營運中心）主管", dept: "營運處" }
+  { id: "d-公關處", name: "公關處 處長", dept: "公關處" }, { id: "d-投資處", name: "投資處 處長", dept: "投資處" },
+  { id: "d-財務處", name: "財務處 處長", dept: "財務處" }, { id: "d-資訊處", name: "資訊處 處長", dept: "資訊處" },
+  { id: "d-管理處", name: "管理處 處長", dept: "管理處" },
+  { id: "d-營運處", name: "營運處 主管（五處合計）", dept: "營運處" }
 ];
 // 會計科目表（財務處綜合損益表＋會計科目說明書 2.0），nature＝費用性質分類
 const COA = [
@@ -318,7 +331,7 @@ const isLimited = () => !role().all;
 const canManage = () => !isLimited() && (!ONLINE || ADMIN);
 function scopes() {
   if (isLimited()) return [role().dept || "—"];
-  return ["全公司"].concat(Object.keys(GROUPS).map(g => "群組：" + g)).concat(ACC_DEPTS).concat(OPS_SUB.map(d => "營運處－" + d));
+  return ["全公司"].concat(Object.keys(GROUPS).map(g => "群組：" + g)).concat(ACC_DEPTS.filter(d => d !== "營運處" || !GROUPS["營運處"])).concat(OPS_SUB.map(d => "營運處－" + d));
 }
 function scopeDepts(sc) {           // null＝全公司
   sc = sc || S.scope;
@@ -342,8 +355,20 @@ function actual(depts, months, year) {
     });
     return o;
   }
-  const list = depts ? Object.keys(srcSet(depts)) : Object.keys(ACT2027);
+  const set = depts ? srcSet(depts) : null, list = set ? Object.keys(set) : Object.keys(ACT2027);
   list.forEach(d => { const h = ACT2027[d] || {}; Object.keys(h).forEach(c => { months.forEach(m => { o[c] = (o[c] || 0) + (h[c][m - 1] || 0); }); }); });
+  // 會計只記到「營運處」時，查子處（管理、資訊、財務、投資、公關）依各子處該科目當月預算比例分攤（估算）
+  if (set && !set["營運處"] && S.allocOps !== false && ACT2027["營運處"]) {
+    const untag = ACT2027["營運處"], B = BUD[S.scen] || {};
+    Object.keys(set).filter(d => OPS_SUB.indexOf(d) >= 0).forEach(d => {
+      Object.keys(untag).forEach(c => months.forEach(m => {
+        const v = untag[c][m - 1] || 0; if (!v) return;
+        const tot = OPS_SUB.reduce((s, x) => s + (((B[x] || {})[c] || [])[m - 1] || 0), 0);
+        const w = tot ? ((((B[d] || {})[c] || [])[m - 1] || 0) / tot) : 1 / OPS_SUB.length;
+        o[c] = (o[c] || 0) + v * w;
+      }));
+    });
+  }
   return o;
 }
 function budget(depts, months, scen) {
@@ -399,7 +424,7 @@ const favorable = (sec, diff) => (sec === "rev" || sec === "nin" || sec === "res
 
 /* ================= 框架 ================= */
 const TABS = [
-  ["overview", "總覽"], ["pl", "損益明細（會計科目）"], ["compare", "部門與群組比較"],
+  ["overview", "總覽"], ["budget", "預算控管"], ["pl", "損益明細（會計科目）"], ["compare", "部門與群組比較"],
   ["report", "財務分析報告"], ["coa", "科目對照說明"], ["notes", "季度改善建議"], ["data", "資料管理"]
 ];
 let charts = [];
@@ -511,6 +536,12 @@ function insights() {
       const full = budget(depts, M12), TF = totals(full), rest = budget(depts, M12.filter(m => m > c)), TR = totals(rest);
       const fc = TAc.pbt + TR.pbt;
       push(fc >= TF.pbt ? "good" : "warning", `全年稅前淨利預估 ${fmt(fc)}`, `＝實際（1-${c} 月）${fmt(TAc.pbt)}＋未來月份預算 ${fmt(TR.pbt)}；全年預算 ${fmt(TF.pbt)}，預估差異 ${sgn(fc - TF.pbt)}。`);
+      // 與 2026 同期交叉比對
+      const d26 = depts ? depts.filter(x => ACC_DEPTS.indexOf(x) >= 0) : null;
+      // 部門別 2026 年 1-2 月未分部門，同期比較從 3 月起
+      const MC = M12.filter(x => x <= c && (!depts || x >= 3));
+      if ((!depts || d26.length) && MC.length) { const A6 = totals(actual(d26, MC, 2026)), A7c = totals(actual(depts, MC, 2027));
+        if (A6.rev) { const rg = A7c.rev / A6.rev - 1; push(rg >= 0 ? "good" : "warning", `營收較 2026 同期${rg >= 0 ? "成長" : "減少"} ${pct(Math.abs(rg))}`, `比較 ${MC[0]}-${MC[MC.length - 1]} 月：2027 ${fmt(A7c.rev)}，2026 同期 ${fmt(A6.rev)}；稅前淨利 ${fmt(A7c.pbt)} vs ${fmt(A6.pbt)}。詳見「財務分析報告 › 2027 實際 vs 2026 同期 vs 預算」。`); } }
       const rows = COA.map(a => ({ a, b: Bc[a.code] || 0, v: Ac[a.code] || 0 })).filter(r => r.b || r.v)
         .map(r => Object.assign(r, { d: r.v - r.b })).filter(r => !favorable(r.a.sec, r.d) && Math.abs(r.d) >= Math.max(50000, Math.abs(r.b) * 0.1))
         .sort((x, y) => Math.abs(y.d) - Math.abs(x.d)).slice(0, 5);
@@ -797,9 +828,92 @@ AFTER.compare = () => {
     { scales: { x: { stacked: true, ticks: { color: css("--text-2") }, grid: { display: false } }, y: { stacked: true, ticks: { color: css("--text-2"), callback: v => (v / 10000).toLocaleString() + "萬" }, grid: { color: css("--line") } } } }));
 };
 
+/* ================= 預算控管（2027）：剩餘預算、使用率、超支預警 ================= */
+// 依性質給的控管建議
+const BC_ADVICE = {
+  "人事": "檢視加班費、獎金提列與人力增補時點；新增人力須對應營收增量。",
+  "場地": "確認是否為一次性修繕或押金；租約續約前先議價。",
+  "行銷": "比對同期營收與來客，投放無轉換的渠道先暫停。",
+  "營運雜支": "手續費多與營收連動，可提高官網直訂；雜支建立請購上限。",
+  "專業服務": "確認合約付款時點是否提前；顧問與系統服務定期檢討是否續用。",
+  "其他": "其他費用請會計改列明確科目，才能追到原因。",
+  "營業成本": "直接成本跟營收連動，先看同期營收是否同比例增加；若沒有，檢查房東租金、清潔與水電單價。"
+};
+const isOpsAlloc = depts => !!depts && !srcSet(depts)["營運處"] && depts.some(d => OPS_SUB.indexOf(d) >= 0) && !!ACT2027["營運處"];
+function bcStatus(sec, full, ytdB, act, m) {
+  const time = m / 12;
+  if (sec === "rev") {
+    if (!ytdB) return act ? ["預算外收入", "good"] : ["—", "info"];
+    const a = act / ytdB;
+    return a >= 1 ? ["達標", "good"] : a >= 0.9 ? ["略落後", "warning"] : ["落後", "critical"];
+  }
+  if (!full && act > 0) return ["預算外支出", "critical"];
+  if (!full) return ["—", "info"];
+  const used = act / full;
+  if (act > full) return ["已超支", "critical"];
+  if (act / m * 12 > full * 1.1 || used > time + 0.15) return ["使用偏快", "warning"];
+  if (used < time - 0.3 && ytdB > 0) return ["執行偏慢", "info"];
+  return ["正常", "good"];
+}
+function bcRows(depts, m) {
+  const M = M12.filter(x => x <= m);
+  const full = budget(depts, M12), ytdB = budget(depts, M), act = actual(depts, M, 2027);
+  return COA.filter(a => full[a.code] || act[a.code]).map(a => {
+    const f = full[a.code] || 0, y = ytdB[a.code] || 0, v = act[a.code] || 0;
+    const st = bcStatus(a.sec, f, y, v, m);
+    return { a, f, y, v, rem: f - v, used: f ? v / f : null, run: m ? v / m * 12 : 0, st };
+  });
+}
+VIEWS.budget = () => {
+  const depts = scopeDepts(), c = closed2027();
+  const m = Math.min(12, Math.max(1, S.bcM || c || 1));
+  const rows = bcRows(depts, m), time = m / 12;
+  const cost = rows.filter(r => r.a.sec === "cogs" || r.a.sec === "opx"), rev = rows.filter(r => r.a.sec === "rev");
+  const sum = (list, k) => list.reduce((s, r) => s + r[k], 0);
+  const cf = sum(cost, "f"), cy = sum(cost, "y"), cv = sum(cost, "v"), rf = sum(rev, "f"), ry = sum(rev, "y"), rv = sum(rev, "v");
+  const alerts = cost.filter(r => r.st[1] !== "good" && r.st[1] !== "info" || r.st[0] === "預算外支出").sort((x, y) => (y.v - y.f) - (x.v - x.f));
+  const chip = st => `<span class="st st-${st[1]}">${st[1] === "critical" ? "▲" : st[1] === "warning" ? "●" : st[1] === "good" ? "✓" : "·"} ${st[0]}</span>`;
+  const meter = (used, tm) => used == null ? "" : `<div class="bmeter" title="已使用 ${pct(used)}，時間進度 ${pct(tm)}"><i style="width:${Math.min(100, used * 100).toFixed(1)}%" class="${used > 1 ? "over" : used > tm + 0.15 ? "fast" : ""}"></i><b style="left:${(tm * 100).toFixed(1)}%"></b></div>`;
+  const tbl = (list, isRev) => `<div class="tablewrap"><table class="bc-table"><tr><th class="l">代碼</th><th class="l">會計科目</th><th>全年預算</th><th>1-${m}月預算</th><th>1-${m}月實際</th><th>${isRev ? "全年尚差" : "剩餘可用預算"}</th><th class="l" style="min-width:150px">${isRev ? "達成（全年）" : "已使用（｜為時間進度）"}</th><th>年底預估</th><th class="l">狀態</th></tr>` +
+    list.map(r => `<tr title="${esc(r.a.desc + (COA_TIPS[r.a.code] ? "｜" + COA_TIPS[r.a.code] : ""))}"><td class="code">${r.a.code}</td><td class="l">${r.a.name}</td><td>${fmt(r.f)}</td><td>${fmt(r.y)}</td><td>${c ? fmt(r.v) : "—"}</td>
+      <td class="${!isRev && r.rem < 0 ? "neg" : ""}">${fmt(r.rem)}</td><td class="l">${meter(r.used, time)}<span class="small muted">${r.used == null ? "—" : pct(r.used)}</span></td>
+      <td class="${!isRev && r.f && r.run > r.f ? "neg" : ""}">${c ? fmt(r.run) : "—"}</td><td class="l">${c ? chip(r.st) : '<span class="muted small">待匯入</span>'}</td></tr>`).join("") +
+    `<tr class="tot"><td></td><td class="l">合計</td><td>${fmt(sum(list, "f"))}</td><td>${fmt(sum(list, "y"))}</td><td>${c ? fmt(sum(list, "v")) : "—"}</td><td>${fmt(sum(list, "rem"))}</td><td class="l">${meter(sum(list, "f") ? sum(list, "v") / sum(list, "f") : null, time)}</td><td>${c ? fmt(sum(list, "run")) : "—"}</td><td></td></tr></table></div>`;
+  const tile = (lab, v, sub, cls) => `<div class="card kpi"><div class="lab">${lab}</div><div class="val ${cls || ""}">${v}</div><div class="cmp">${sub}</div></div>`;
+  const label = S.scope.indexOf("群組：") === 0 ? S.scope.slice(3) + "（" + (GROUP_NOTE[S.scope.slice(3)] || (GROUPS[S.scope.slice(3)] || []).join("、")) + "）" : S.scope;
+  return `<div class="card"><div class="row" style="justify-content:space-between;align-items:end;margin:0">
+      <div><h3 style="margin:0">預算控管｜${esc(label)}｜2027 情境 ${S.scen}</h3><p class="hint" style="margin:4px 0 0">剩餘可用預算＝全年預算－年初至今實際。進度條的｜是時間進度（${m} 月＝${pct(time, 0)}），已使用超過時間進度 15 個百分點會標「使用偏快」。</p></div>
+      <label>統計截至<select id="bcM">${M12.map(x => `<option value="${x}" ${x === m ? "selected" : ""}>${x} 月${x === c ? "（最新已匯入）" : ""}</option>`).join("")}</select></label></div>
+    ${!c ? `<div class="ins info small" style="margin-top:10px"><b>尚未匯入 2027 實際數字</b>目前顯示的是預算。每月結帳後請到「資料管理」匯入財務處的部門別損益表，這頁會自動算出剩餘預算與超支預警。需要哪些報表，請看「資料管理 › 每月要提供的報表」。</div>` : ""}
+    ${isOpsAlloc(depts) ? `<div class="ins warning small" style="margin-top:10px"><b>營運處子處的實際數字為估算</b>會計目前只把費用記到「營運處」，此處依各子處該科目的預算比例分攤。請財務處在文中系統把管理、資訊、財務、投資、公關分開入帳，這裡就會改用真實數字。</div>` : ""}
+  </div>
+  <div class="grid kpis" style="margin-top:14px">
+    ${tile("全年成本＋費用預算", wan(cf), "1-" + m + " 月預算 " + wan(cy))}
+    ${tile("1-" + m + " 月實際支出", c ? wan(cv) : "—", c ? "已使用全年預算 " + pct(cf ? cv / cf : null) + "（時間進度 " + pct(time, 0) + "）" : "待匯入")}
+    ${tile("剩餘可用預算", wan(cf - cv), c ? "平均每月可用 " + wan(m < 12 ? (cf - cv) / (12 - m) : 0) : "尚未扣除實際支出", c && cf - cv < 0 ? "neg" : "")}
+    ${tile("營收目標達成", c && ry ? pct(rv / ry) : "—", rf ? "全年目標 " + wan(rf) + "｜尚差 " + wan(rf - rv) : "此範圍沒有營收預算")}
+    ${tile("需注意的科目", c ? alerts.length + " 個" : "—", c ? "超支、使用偏快或預算外支出" : "匯入實際數字後判斷", c && alerts.length ? "neg" : "")}
+  </div>
+  <div class="grid two" style="margin-top:14px">
+    <div class="card"><h3>累計支出：預算 vs 實際</h3><p class="hint">成本＋費用，1 月起逐月累計｜單位：萬元</p><div class="chartbox"><canvas id="bc1"></canvas></div></div>
+    <div class="card"><h3>預警與建議</h3><p class="hint">依截至 ${m} 月的使用情形自動判斷</p>
+      ${!c ? '<p class="muted small">匯入實際數字後，這裡會列出超支、使用偏快與預算外支出的科目，並附控管建議。</p>' : alerts.length ? alerts.slice(0, 8).map(r => `<div class="ins ${r.st[1]}"><b>${r.a.code} ${r.a.name}｜${r.st[0]}</b><span class="small">全年預算 ${fmt(r.f)}，1-${m} 月已用 ${fmt(r.v)}（${r.f ? pct(r.v / r.f) : "無預算"}），${r.rem < 0 ? "已超出 " + fmt(-r.rem) : "剩 " + fmt(r.rem)}；照目前速度年底約 ${fmt(r.run)}。<br>建議：${BC_ADVICE[r.a.sec === "cogs" ? "營業成本" : r.a.nature] || ""}</span></div>`).join("") : '<div class="ins good"><b>✓ 目前沒有超支或使用偏快的科目</b></div>'}
+    </div>
+  </div>
+  <div class="card" style="margin-top:14px"><h3>成本與費用：各會計科目剩餘預算</h3><p class="hint">滑鼠停在列上可看科目用途與提醒。年底預估＝1-${m} 月實際 ÷ ${m} × 12。</p>${tbl(cost, false)}</div>
+  ${rev.length ? `<div class="card" style="margin-top:14px"><h3>營業收入：目標達成</h3><p class="hint">收入欄的「全年尚差」＝全年目標－已實現。</p>${tbl(rev, true)}</div>` : ""}`;
+};
+AFTER.budget = () => {
+  const s = document.getElementById("bcM"); if (s) s.onchange = () => { S.bcM = +s.value; render(); };
+  const depts = scopeDepts(), c = closed2027();
+  let cb = 0, ca = 0; const B = [], A = [];
+  M12.forEach(m => { const b = totals(budget(depts, [m])); cb += b.cogs + b.opx; B.push(cb);
+    if (m <= c) { const a = totals(actual(depts, [m], 2027)); ca += a.cogs + a.opx; A.push(ca); } else A.push(null); });
+  mount("bc1", chartBase("line", { labels: M12.map(m => m + "月"), datasets: [lineDs("預算累計", B, css("--s2")), lineDs("實際累計", A, css("--s1"))] }));
+};
 const REPORTS = [
   ["summary", "經營摘要與改善建議"], ["lines", "業務線毛利分析"], ["cost", "費用結構分析"], ["trend", "趨勢與異常偵測"],
-  ["variance", "預算差異分析（2027）"], ["yoy", "2026 實績 vs 2027 預算"], ["breakeven", "損益兩平與敏感度試算"]
+  ["cross", "2027 實際 vs 2026 同期 vs 預算"], ["variance", "預算差異分析（2027）"], ["yoy", "2026 實績 vs 2027 預算"], ["breakeven", "損益兩平與敏感度試算"]
 ];
 VIEWS.report = () => {
   const depts = scopeDepts(), months = periodMonths(), A = actual(depts, months), T = totals(A);
@@ -836,6 +950,39 @@ VIEWS.report = () => {
           .map(x => `<tr><td class="code">${x.a.code}</td><td class="l">${x.a.name}</td><td>${fmt(x.b)}</td><td>${fmt(x.v)}</td><td class="${favorable(x.a.sec, x.d) ? "pos" : "neg"}">${sgn(x.d)}</td><td>${x.b ? pct(x.d / Math.abs(x.b)) : "—"}</td><td class="l">${favorable(x.a.sec, x.d) ? "有利" : "不利"}${Math.abs(x.d) >= Math.max(50000, Math.abs(x.b) * 0.1) ? "（需說明）" : ""}</td></tr>`).join("") + `</table></div>`;
     }
   }
+  if (r === "cross") {
+    const c = closed2027();
+    if (!c) body = `<p class="muted">尚未匯入 2027 實際數字。匯入後，這份報告會把 2027 實際、2026 同期實際、2027 預算三方並列，並依差異給出營運建議。</p>`;
+    else {
+      const M = M12.filter(x => x <= c), d26 = depts ? depts.filter(x => ACC_DEPTS.indexOf(x) >= 0) : null;
+      const no26 = depts && !d26.length;
+      // 同期比較只用兩年都有資料的月份：部門別 2026 年 1-2 月未分部門，從 3 月起比
+      const MC = depts ? M.filter(x => x >= 3) : M;
+      const A7 = actual(depts, M, 2027), B7 = budget(depts, M), A7c = actual(depts, MC, 2027), A6 = (no26 || !MC.length) ? {} : actual(d26, MC, 2026);
+      const T7 = totals(A7), T7c = totals(A7c), T6 = totals(A6), TB = totals(B7);
+      const mlab = MC.length ? (MC[0] === MC[MC.length - 1] ? MC[0] + " 月" : MC[0] + "-" + MC[MC.length - 1] + " 月") : "無";
+      const g = (a, b) => b ? pct(a / b - 1) : "—";
+      const tips = [];
+      if (!no26 && T6.rev) {
+        const rg = T7c.rev / T6.rev - 1, cg = (T7c.cogs + T7c.opx) / ((T6.cogs + T6.opx) || 1) - 1;
+        tips.push([rg >= 0 ? "good" : "warning", `營收較 2026 同期（${mlab}）${rg >= 0 ? "成長" : "減少"} ${pct(Math.abs(rg))}`, `2027 ${mlab} ${fmt(T7c.rev)}，2026 同期 ${fmt(T6.rev)}。`]);
+        if (cg > rg + 0.05) tips.push(["warning", `成本費用成長（${pct(cg)}）快於營收（${pct(rg)}）`, "獲利率會被侵蝕。先看人事與直接成本的增幅來源，新增人力或房源是否已帶來對應營收。"]);
+        const p6 = T6.rev ? T6.pers / T6.rev : null, p7 = T7c.rev ? T7c.pers / T7c.rev : null;
+        if (p6 != null && p7 != null && p7 - p6 > 0.03) tips.push(["warning", `人事費率由 ${pct(p6)} 升到 ${pct(p7)}`, "檢視人力配置與加班；以每人營收追蹤效率。"]);
+        if (T7c.gpm != null && T6.gpm != null && T7c.gpm < T6.gpm - 0.03) tips.push(["warning", `毛利率由 ${pct(T6.gpm)} 降到 ${pct(T7c.gpm)}（${mlab}同期）`, "直接成本率上升：檢查房東租金調漲、清潔與水電單價，或低價房源占比提高。"]);
+      }
+      if (TB.rev) tips.push([T7.rev >= TB.rev ? "good" : T7.rev >= TB.rev * 0.9 ? "warning" : "critical", `營收預算達成率 ${pct(T7.rev / TB.rev)}`, T7.rev >= TB.rev ? "超前預算，可評估提前投入成長資源。" : "落後預算：回頭檢查驅動因子（出租率、管理戶數、成交件數）哪一項低於假設。"]);
+      const ccost = TB.cogs + TB.opx, acost = T7.cogs + T7.opx;
+      if (ccost) tips.push([acost <= ccost ? "good" : "warning", `成本費用使用 ${pct(acost / ccost)}（對 1-${c} 月預算）`, acost <= ccost ? "支出在預算內。" : "支出超前預算，請到「預算控管」看是哪些科目。"]);
+      const rows = COA.filter(a => A7[a.code] || A6[a.code] || B7[a.code]);
+      body = `<p class="hint">期間：1-${c} 月（已匯入）｜${no26 ? "此範圍 2026 沒有分處資料（會計當時只記到營運處），只比對預算。" : "2026 同期取同樣的月份。"}${depts && !no26 ? `「2026 同期」與「較同期」只比 ${mlab}（2026 年 1-2 月尚未分部門）。` : ""}</p>` +
+        insHtml(tips.map(t => ({ level: t[0], title: t[1], body: t[2] }))) +
+        `<div class="tablewrap" style="margin-top:10px"><table><tr><th class="l">代碼</th><th class="l">科目</th><th>2026 同期${depts && !no26 ? "（" + mlab + "）" : ""}</th><th>2027 同期${depts && !no26 ? "（" + mlab + "）" : ""}</th><th>較同期</th><th>2027 實際（1-${c} 月）</th><th>2027 預算</th><th>較預算</th></tr>` +
+        ["rev", "cogs", "opx", "nin", "nex"].map(s => { const L = rows.filter(a => a.sec === s); if (!L.length) return ""; return `<tr class="sec"><td colspan="8">${SEC_NAME[s]}</td></tr>` +
+          L.map(a => { const x6 = A6[a.code] || 0, x7 = A7[a.code] || 0, b = B7[a.code] || 0, d = x7 - b; const x7c = A7c[a.code] || 0; return `<tr><td class="code">${a.code}</td><td class="l">${a.name}</td><td>${no26 ? "—" : fmt(x6)}</td><td>${no26 ? "—" : fmt(x7c)}</td><td>${no26 ? "—" : g(x7c, x6)}</td><td>${fmt(x7)}</td><td>${fmt(b)}</td><td class="${favorable(a.sec, d) ? "pos" : "neg"}">${sgn(d)}</td></tr>`; }).join(""); }).join("") +
+        [["營業收入淨額", "rev", "rev"], ["營業毛利", "gp", "res"], ["營業費用合計", "opx", "opx"], ["稅前淨利", "pbt", "res"]].map(([l, k, s]) => `<tr class="tot"><td></td><td class="l">${l}</td><td>${no26 ? "—" : fmt(T6[k])}</td><td>${no26 ? "—" : fmt(T7c[k])}</td><td>${no26 ? "—" : g(T7c[k], T6[k])}</td><td>${fmt(T7[k])}</td><td>${fmt(TB[k])}</td><td class="${favorable(s, T7[k] - TB[k]) ? "pos" : "neg"}">${sgn(T7[k] - TB[k])}</td></tr>`).join("") + `</table></div>`;
+    }
+  }
   if (r === "yoy") {
     const a26 = actual(depts, M12, 2026), b27 = budget(depts, M12), n26 = depts ? 8 : 10;
     body = `<p class="hint">2026 年化＝2026 實績 ÷ ${n26} 個月 × 12（${depts ? "部門別只有 3-10 月" : "公司別 1-10 月"}）。2027 為 ${S.scen} 預算全年。</p><div class="tablewrap"><table><tr><th class="l">代碼</th><th class="l">科目</th><th>2026 實績</th><th>2026 年化</th><th>2027 預算</th><th>增減</th><th>增減率</th></tr>` +
@@ -867,7 +1014,7 @@ AFTER.report = () => {
 };
 
 /* ---------- 科目對照說明：依處別的科目卡 ---------- */
-const COA_DEPTS = ["短租處", "房管處", "業務處", "工程處", "營運處", "公關處"];
+const COA_DEPTS = ["業務處", "短租處", "房管處", "工程處", "管理處", "資訊處", "財務處", "投資處", "公關處", "營運處"];
 const COA_GROUPS = [
   { t: "錢從哪裡來：營業收入", s: "本處帶進公司的收入", f: a => a.sec === "rev", c: "--s1", base: "rev" },
   { t: "直接成本：做這門生意要付的錢", s: "跟收入直接配對的成本，收入扣掉它就是毛利", f: a => a.sec === "cogs", c: "--s2", base: "cost" },
@@ -908,7 +1055,7 @@ function coaUsers(code) {
   if (!coaUsers.c[code]) {
     const s = {};
     ACC_DEPTS.forEach(d => { if (actual([d], M12, 2026)[code]) s[d] = 1; });
-    Object.keys(BUD).forEach(sc => Object.keys(BUD[sc]).forEach(bd => { const a = BUD[sc][bd][code]; if (a && a.some(v => v)) s[bd === "公關處" ? "公關處" : budDeptOf(bd)] = 1; }));
+    Object.keys(BUD).forEach(sc => Object.keys(BUD[sc]).forEach(bd => { const a = BUD[sc][bd][code]; if (a && a.some(v => v)) { s[bd] = 1; if (OPS_SUB.indexOf(bd) >= 0) s["營運處"] = 1; } }));
     coaUsers.c[code] = COA_DEPTS.filter(d => s[d]);
   }
   return coaUsers.c[code];
@@ -979,7 +1126,7 @@ VIEWS.coa = () => {
       <div><div class="small muted">2026 成本＋費用</div><div class="kv">${wan(costBase)}</div><div class="small muted">人事占 ${pct(costBase ? TA.pers / costBase : null)}</div></div>
       <div><div class="small muted">2026 稅前淨利</div><div class="kv ${TA.pbt < 0 ? "neg" : ""}">${wan(TA.pbt)}</div><div class="small muted">2027 預算 ${wan(TB.pbt)}</div></div>
     </div>
-    ${no26 ? `<div class="ins info small"><b>2026 沒有本處的實績</b>${d === "公關處" ? "公關處的費用在會計帳記在營運處，2026 只能看營運處；這裡只顯示 2027 預算。" : "此處 2026 年沒有入帳數字。"}</div>` : ""}
+    ${no26 ? `<div class="ins info small"><b>2026 沒有本處的實績</b>${OPS_SUB.indexOf(d) >= 0 ? d + "的費用在 2026 年會計帳都記在營運處，沒有分開；這裡只顯示 2027 預算。請財務處 2027 年起分開入帳。" : "此處 2026 年沒有入帳數字。"}</div>` : ""}
     <div class="row" style="margin-top:12px">${search}<label class="small" style="flex-direction:row;display:flex;gap:6px;align-items:center"><input type="checkbox" id="coaAll" ${showAll ? "checked" : ""}> 也顯示本處沒用到的科目</label></div>
   </div>${pairHtml}<div class="cgroups">${groups}</div>`;
 };
@@ -994,7 +1141,7 @@ AFTER.coa = () => {
 };
 
 VIEWS.notes = () => {
-  const y = S.year, list = isLimited() ? [role().dept] : ACC_DEPTS.concat(["公關處"]);
+  const y = S.year, list = isLimited() ? [role().dept] : ["業務處", "短租處", "房管處", "工程處"].concat(OPS_SUB);
   const canEdit = d => isLimited() ? d === role().dept : role().id === "fin";
   const canReply = !isLimited();
   return `<div class="card"><h3>季度改善建議方針｜${y} 年</h3><p class="hint">處長每季檢視自己處的數字後填寫改善方向；執行長、營運長可在同一處回覆。內容存在本機瀏覽器，請定期用「資料管理 › 匯出全部資料」備份或交給財務彙整。</p></div>` +
@@ -1018,7 +1165,28 @@ VIEWS.data = () => {
   if (!canManage()) return `<div class="card"><p class="muted">資料管理需要儀表板的「編輯者」權限。</p></div>`;
   const c = closed2027();
   return `<div class="grid two">
+  <div class="card" style="grid-column:1 / -1"><h3>每月要提供的報表（給財務處）</h3>
+    <p class="hint">預算控管要算出「每個處、每個會計科目還剩多少預算」，需要財務處每月結帳後提供下列資料。</p>
+    <div class="feed">
+      <div><span class="tag on">必要</span><b>① 各部門損益表（當月單月）</b>
+        <ul class="small"><li>來源：文中系統「部門別綜合損益表」，期間選當月 1 日至月底（單月，不是累計）。</li>
+        <li>要有的欄位：<b>部門、會計科目代碼、金額</b>（科目名稱可有可無）。</li>
+        <li>部門至少分到：業務處、短租處、房管處、工程處、營運處。</li>
+        <li>匯出成 Excel 或 CSV 後，整理成本頁的「匯入範本」格式（年度, 月份, 部門, 會計科目代碼, 金額）上傳；檔案沒有月份欄時，匯入前先選月份。</li></ul></div>
+      <div><span class="tag on">必要</span><b>② 營運處分到五個處</b>
+        <ul class="small"><li>營運處的五個處（管理、資訊、財務、投資、公關）要各自看預算剩多少，需要請會計在文中系統建立這五個部門代號，費用入帳時就分開記。</li>
+        <li>分開以後，匯入檔的「部門」直接填管理處、資訊處、財務處、投資處、公關處。</li>
+        <li>還沒分開以前，系統會依各處的預算比例，把營運處的實際數字分攤到五個處，畫面會標「估算」。</li></ul></div>
+      <div><span class="tag">建議</span><b>③ 公司別綜合損益表（當月）</b>
+        <ul class="small"><li>用來核對：各處加總應等於公司別。差額代表有費用沒標部門，請會計補標。</li></ul></div>
+      <div><span class="tag">選用</span><b>④ 明細分類帳（含摘要）</b>
+        <ul class="small"><li>想追到預算品項層級（例如 6460 底下的 Ragic、591 費用、會計師費）時才需要：欄位要有日期、部門、會計科目代碼、摘要、金額。</li>
+        <li>目前預算控管做到「處 × 會計科目」；要做到品項層級，需要這份明細，可再擴充。</li></ul></div>
+    </div>
+    <p class="small muted" style="margin:8px 0 0">注意：金額一律填正數（收入、成本、費用都是）；只有 4120 銷貨折讓填負數。同一處、同一月份重新匯入會整批覆蓋，可放心重匯更正後的檔案。</p>
+  </div>
   <div class="card"><h3>匯入 2027 實際數字（會計月報）</h3><p class="hint">CSV 欄位：<b>月份, 部門, 會計科目代碼, 金額</b>（可多一欄「年度」）。部門用會計的五處：${ACC_DEPTS.join("、")}；若會計有細分營運中心，也可填 ${OPS_SUB.join("、")}。同一處、同一月份會整批覆蓋。收入、成本、費用都填正數；銷貨折讓 4120 填負數。</p>
+    <div class="row"><label>檔案沒有月份欄時，套用<select id="actMonth">${M12.map(x => `<option value="${x}" ${x === Math.min(12, closed2027() + 1) ? "selected" : ""}>${x} 月</option>`).join("")}</select></label></div>
     <div class="row"><button id="tplBtn">下載匯入範本</button><input type="file" id="actFile" accept=".csv"></div><div id="actMsg" class="small"></div>
     <p class="small muted">目前已匯入：${c ? "1-" + c + " 月，共 " + Object.keys(ACT2027).length + " 個處" : "尚無"}　<button id="actClear">清除 2027 實際數字</button></p></div>
   <div class="card"><h3>手動輸入 2027 實際數字</h3><p class="hint">選擇處與月份後，逐科目輸入。</p>
@@ -1048,10 +1216,11 @@ AFTER.data = () => {
   actFile.onchange = () => readFile(actFile, async text => {
     const rows = parseCsv(text), h = rows[0], ix = k => h.findIndex(x => x.indexOf(k) >= 0);
     const I = { m: ix("月"), d: ix("部門"), c: ix("代碼"), v: ix("金額"), y: ix("年度") };
-    if (I.m < 0 || I.d < 0 || I.c < 0 || I.v < 0) { flash("欄位不符，請使用匯入範本（月份, 部門, 會計科目代碼, 金額）。"); return; }
+    if (I.d < 0 || I.c < 0 || I.v < 0) { flash("欄位不符：至少要有「部門、會計科目代碼、金額」三欄，請參考匯入範本。"); return; }
+    const mDef = +document.getElementById("actMonth").value;
     const bad = [], seen = {}, next = JSON.parse(JSON.stringify(ACT2027)); let ok = 0;
     rows.slice(1).forEach((r, i) => {
-      const m = +r[I.m], d = r[I.d], c = r[I.c], v = +String(r[I.v]).replace(/[,\s]/g, "").replace(/^\((.*)\)$/, "-$1");
+      const m = I.m >= 0 ? +r[I.m] : mDef, d = String(r[I.d] || "").replace(/^營運(處|中心)[－-]/, "").replace(/^營運中心$/, "營運處").trim(), c = String(r[I.c] || "").trim(), v = +String(r[I.v]).replace(/[,\s]/g, "").replace(/^\((.*)\)$/, "-$1");
       if (I.y >= 0 && r[I.y] && +r[I.y] !== 2027 && +r[I.y] !== 116) return;
       if (!(m >= 1 && m <= 12) || ALL_UNITS.indexOf(d) < 0 || !COA_BY[c] || isNaN(v)) { bad.push(i + 2); return; }
       const k = d + "|" + m; if (!seen[k]) { seen[k] = 1; Object.keys(next[d] || {}).forEach(cc => { next[d][cc][m - 1] = 0; }); }
