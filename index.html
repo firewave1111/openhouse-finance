@@ -1120,14 +1120,155 @@ function coaTable() {
   return `<div class="tablewrap"><table id="coaT"><tr><th class="l">代碼</th><th class="l">會計科目</th><th class="l">類別／性質</th><th class="l">白話用途</th><th class="l">2026 使用的處</th><th>2026 實績（1-10月）</th><th>2027 預算（${S.scen}）</th><th class="l">對應預算明細品項</th></tr>` +
     COA.map(a => `<tr data-q="${esc((a.code + a.name + a.desc + (BUDITEMS[a.code] || []).join("")).toLowerCase())}"><td class="code">${a.code}</td><td class="l">${a.name}</td><td class="l">${SEC_NAME[a.sec].replace("（推銷費用）", "")}／${a.nature}</td><td class="l wrap">${esc(a.desc)}</td><td class="l wrap">${(used[a.code] || []).join("、") || '<span class="muted">—</span>'}</td><td>${fmt(a26[a.code] || 0)}</td><td>${fmt(b27[a.code] || 0)}</td><td class="l wrap small">${(BUDITEMS[a.code] || []).map(esc).join("<br>") || '<span class="muted">—</span>'}</td></tr>`).join("") + `</table></div>`;
 }
+// 科目對照說明：可自選月份區間，依處別把收入、成本、費用分成「實際 vs 預算」
+const COA_CAT = [
+  { k: "cogs", t: "營業成本", c: "--s2", f: a => a.sec === "cogs" },
+  { k: "人事", t: "人事", c: "--s3", f: a => a.sec === "opx" && a.nature === "人事" },
+  { k: "場地", t: "場地", c: "--s4", f: a => a.sec === "opx" && a.nature === "場地" },
+  { k: "行銷", t: "行銷", c: "--s5", f: a => a.sec === "opx" && a.nature === "行銷" },
+  { k: "營運雜支", t: "營運雜支", c: "--s7", f: a => a.sec === "opx" && a.nature === "營運雜支" },
+  { k: "專業服務", t: "專業服務", c: "--s6", f: a => a.sec === "opx" && a.nature === "專業服務" },
+  { k: "其他", t: "其他費用", c: "--s8", f: a => a.sec === "opx" && a.nature === "其他" }
+];
+function coaRange(d) {
+  const c = closed2027(), sub = OPS_SUB.indexOf(d) >= 0;
+  let y = S.coaY || (c ? 2027 : 2026);
+  if (sub) y = 2027;                                     // 子處 2026 年沒有自己的帳
+  const mx = y === 2026 ? 10 : 12;
+  let f = Math.min(mx, Math.max(1, S.coaF || 1)), t = Math.min(mx, Math.max(1, S.coaT || (y === 2027 ? (c || 12) : 10)));
+  if (f > t) { const x = f; f = t; t = x; }
+  return { y, f, t, mx, c, sub, M: M12.filter(m => m >= f && m <= t), lab: f === t ? f + " 月" : f + "-" + t + " 月" };
+}
+const sumOf = (h, list) => list.reduce((s, a) => s + (h[a.code] || 0), 0);
+// 使用率／達成率：預算為 0 但有實際＝預算外
+function useRate(v, b) { if (!b) return v ? "預算外" : "—"; const r = v / b; return r > 5 ? "超過 5 倍" : pct(r); }
+function coaRangePanel(d, R) {
+  const A = actual([d], R.M, R.y), B = budget([d], R.M, S.scen), BF = budget([d], M12, S.scen);
+  const hasA = Object.keys(A).some(k => A[k]);
+  const A1T = R.y === 2027 ? actual([d], M12.filter(m => m <= R.t), 2027) : null;   // 年初至迄月實際，算全年剩餘
+  const TA = totals(A), TB = totals(B), TF = totals(BF);
+  const showRev = Math.abs(TA.rev) >= MINBASE || Math.abs(TB.rev) >= MINBASE;
+  const aLab = R.y === 2026 ? "2026 實際" : "2027 實際", bLab = "2027 預算";
+  const ref = R.y === 2026;   // 參考模式：拿 2026 實際對照 2027 預算
+  const est = R.y === 2026 && R.M.some(m => m <= 2) ? "（1-2 月為分攤估算）" : "";
+  const tile = (lab, v, sub, cls) => `<div class="card kpi"><div class="lab">${lab}</div><div class="val ${cls || ""}">${v}</div><div class="cmp">${sub}</div></div>`;
+  const cost = x => x.cogs + x.opx;
+  const tiles = [];
+  if (showRev) {
+    const gap = TB.rev - TA.rev;
+    tiles.push(tile("營業收入｜" + R.lab, hasA ? wan(TA.rev) : wan(TB.rev),
+      hasA ? `${bLab}目標 ${wan(TB.rev)}｜達成 ${useRate(TA.rev, TB.rev)}<br>${gap > 0 ? "<b>尚差 " + wan(gap) + "</b>" : "<b class='pos'>超標 " + wan(-gap) + "</b>"}${ref ? "（以 2026 水準估）" : ""}` : "這段期間的營收目標｜待匯入實際"));
+  }
+  [["營業成本", "cogs"], ["營業費用", "opx"]].forEach(([n, k]) => {
+    if (!TA[k] && !TB[k]) return;
+    const rem = TB[k] - TA[k];
+    tiles.push(tile(n + "｜" + R.lab, hasA ? wan(TA[k]) : wan(TB[k]),
+      hasA ? `${bLab} ${wan(TB[k])}｜已用 ${useRate(TA[k], TB[k])}<br>${rem >= 0 ? "<b>" + (ref ? "預算比 2026 多 " : "剩餘 ") + wan(rem) + "</b>" : "<b class='neg'>" + (ref ? "預算比 2026 少 " : "超支 ") + wan(-rem) + "</b>"}` : "這段期間的預算｜待匯入實際", hasA && rem < 0 ? "neg" : ""));
+  });
+  if (showRev) tiles.push(tile("稅前淨利｜" + R.lab, hasA ? wan(TA.pbt) : wan(TB.pbt), hasA ? `${bLab} ${wan(TB.pbt)}｜差 ${sgn(Math.round((TA.pbt - TB.pbt) / 10000))} 萬` : "預算｜待匯入實際", (hasA ? TA.pbt : TB.pbt) < 0 ? "neg" : ""));
+  if (A1T && hasA) {
+    const T1 = totals(A1T), remC = cost(TF) - cost(T1);
+    tiles.push(tile("全年成本費用預算還剩", wan(remC), `全年預算 ${wan(cost(TF))}，1-${R.t} 月已用 ${wan(cost(T1))}${R.t < 12 ? "<br>之後每月平均可用 " + wan(remC / (12 - R.t)) : ""}`, remC < 0 ? "neg" : ""));
+    if (showRev) { const g = TF.rev - T1.rev; tiles.push(tile("全年營收目標還差", g > 0 ? wan(g) : "已達標", `全年目標 ${wan(TF.rev)}，1-${R.t} 月已達成 ${wan(T1.rev)}（${useRate(T1.rev, TF.rev)}）${g > 0 && R.t < 12 ? "<br>之後每月平均需 " + wan(g / (12 - R.t)) : ""}`, g > 0 ? "" : "pos")); }
+  }
+  // 明細表：收入、成本、各類費用
+  const secs = [{ t: "營業收入", rev: true, f: a => a.sec === "rev" }].concat(COA_CAT.map(x => ({ t: x.k === "cogs" ? "營業成本" : "營業費用｜" + x.t, f: x.f }))).concat([{ t: "營業外收支", f: a => a.sec === "nin" || a.sec === "nex" }]);
+  const full = !!A1T && hasA;
+  const ncol = 8 + (full ? 2 : 0);
+  const mtr = (v, b, isRev) => { if (!b) return ""; const r = v / b; return `<div class="bmeter" style="min-width:90px"><i style="width:${Math.min(100, Math.max(0, r * 100)).toFixed(1)}%" class="${isRev ? (r >= 1 ? "" : "fast") : (r > 1 ? "over" : "")}"></i></div>`; };
+  const remTxt = (a, v, b, isRev) => { const r = b - v; if (!b && !v) return "—"; if (ref) return sgn(r); if (!b) return (isRev || a.sec === "nin") ? "未編目標" : "預算外 " + fmt(v); if (isRev || a.sec === "nin") return r > 0 ? "尚差 " + fmt(r) : "超標 " + fmt(-r); return r >= 0 ? fmt(r) : "超支 " + fmt(-r); };
+  let body = "";
+  secs.forEach(s => {
+    const L = COA.filter(a => s.f(a) && (A[a.code] || B[a.code] || BF[a.code]));
+    if (!L.length) return;
+    const sa = sumOf(A, L), sb = sumOf(B, L), base = hasA ? sa : sb;
+    body += `<tr class="sec"><td colspan="${ncol}">${s.t}</td></tr>` + L.map(a => {
+      const v = A[a.code] || 0, b = B[a.code] || 0, isRev = !!s.rev, df = v - b;
+      const rem = remTxt(a, v, b, isRev), bad = hasA && (isRev ? b - v > 0 : v - b > 0);
+      const fb = BF[a.code] || 0, fv = full ? (A1T[a.code] || 0) : 0;
+      return `<tr title="${esc(a.desc + (COA_TIPS[a.code] ? "｜" + COA_TIPS[a.code] : ""))}"><td class="code">${a.code}</td><td class="l">${a.name}</td><td>${fmt(b)}</td><td>${hasA ? fmt(v) : "—"}</td>
+        <td class="${hasA ? (favorable(a.sec, df) ? "pos" : "neg") : ""}">${hasA ? sgn(df) : "—"}</td>
+        <td class="l">${hasA ? mtr(v, b, isRev) + `<span class="small muted">${useRate(v, b)}</span>` : "—"}</td>
+        <td>${pct(base ? (hasA ? v : b) / base : null)}</td>
+        <td class="${bad && !isRev ? "neg" : ""}">${hasA ? rem : "—"}</td>
+        ${full ? `<td>${fmt(fb)}</td><td class="${fb - fv < 0 && !isRev ? "neg" : ""}">${remTxt(a, fv, fb, isRev)}</td>` : ""}</tr>`;
+    }).join("") + `<tr class="tot"><td></td><td class="l">${s.t}合計</td><td>${fmt(sb)}</td><td>${hasA ? fmt(sa) : "—"}</td><td>${hasA ? sgn(sa - sb) : "—"}</td><td class="l">${hasA ? `<span class="small">${useRate(sa, sb)}</span>` : ""}</td><td>100%</td><td>${hasA ? remTxt({ sec: s.rev ? "rev" : "opx" }, sa, sb, !!s.rev) : "—"}</td>${full ? `<td>${fmt(sumOf(BF, L))}</td><td>${remTxt({ sec: s.rev ? "rev" : "opx" }, sumOf(A1T, L), sumOf(BF, L), !!s.rev)}</td>` : ""}</tr>`;
+  });
+  const table = `<div class="tablewrap"><table class="bc-table"><tr><th class="l">代碼</th><th class="l">會計科目</th><th>${bLab}<br><span class="small">${R.lab}</span></th><th>${aLab}<br><span class="small">${R.lab}</span></th><th>差異<br><span class="small">實際－預算</span></th><th class="l">達成／使用率</th><th>占該類比例<br><span class="small">${hasA ? "實際" : "預算"}</span></th><th>${ref ? "預算－2026 實際" : "剩餘預算／營收尚差"}<br><span class="small">${R.lab}</span></th>${full ? `<th>全年預算</th><th>全年剩餘／尚差<br><span class="small">扣 1-${R.t} 月實際</span></th>` : ""}</tr>${body}</table></div>`;
+  // 圖：成本費用占比（實際 vs 預算）、各類已用 vs 剩餘、收入科目達成
+  const cats = COA_CAT.map(x => { const L = COA.filter(x.f); return { t: x.t, c: x.c, a: sumOf(A, L), b: sumOf(B, L) }; }).filter(x => x.a || x.b);
+  const revL = COA.filter(a => a.sec === "rev" && (A[a.code] || B[a.code]));
+  const charts = `<div class="grid two" style="margin-top:14px">
+    <div class="card"><h3>成本費用結構占比</h3><p class="hint">${R.lab}｜${hasA ? "左：" + aLab + "　右：" + bLab : bLab + "（匯入實際後會並列實際）"}</p>
+      <div style="display:grid;grid-template-columns:${hasA ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)"};gap:8px"><div class="chartbox" style="height:260px;min-width:0">${hasA ? `<canvas id="cpA"></canvas>` : `<canvas id="cpB"></canvas>`}</div>${hasA ? `<div class="chartbox" style="height:260px;min-width:0"><canvas id="cpB"></canvas></div>` : ""}</div></div>
+    <div class="card"><h3>${hasA ? (ref ? "各類支出：2026 實際 vs 2027 預算" : "各類預算：已用 vs 剩餘") : "各類預算金額"}</h3><p class="hint">${R.lab}｜單位：萬元${hasA && !ref ? "｜紅色＝超出預算的部分" : ""}</p><div class="chartbox" style="height:${Math.max(200, cats.length * 38 + 60)}px"><canvas id="cpU"></canvas></div></div>
+    ${showRev && revL.length ? `<div class="card" style="grid-column:1 / -1"><h3>營收目標達成</h3><p class="hint">${R.lab}｜各收入科目的 ${bLab}目標 vs ${hasA ? aLab : "（待匯入實際）"}｜單位：萬元</p><div class="chartbox" style="height:${Math.max(180, revL.length * 44 + 60)}px"><canvas id="cpR"></canvas></div></div>` : ""}
+  </div>`;
+  coaRangePanel.data = { cats, revL, A, B, hasA, ref, aLab, bLab };
+  const quick = [["1-3", "第一季"], ["4-6", "第二季"], ["7-9", "第三季"], ["10-12", "第四季"], ["1-6", "上半年"], ["1-" + (R.y === 2027 ? (R.c || 12) : 10), R.y === 2027 && R.c ? "年初至已結帳" : "全年"]]
+    .filter(q => +q[0].split("-")[0] <= R.mx).map(q => { const [a, b] = q[0].split("-").map(Number); return [a, Math.min(b, R.mx), q[1]]; });
+  return `<div class="card" style="margin-top:14px"><div class="row" style="justify-content:space-between;align-items:end;margin:0">
+      <div><h3 style="margin:0">${esc(d)}｜實際 vs 預算（${R.lab}）</h3><p class="hint" style="margin:4px 0 0">${ref ? "2026 年沒有編預算，這裡用 2026 同月份實際對照 2027 預算（情境 " + S.scen + "），看「照去年的水準，預算夠不夠、營收目標還差多少」。" + est : "2027 實際對照 2027 預算（情境 " + S.scen + "）。剩餘預算＝預算－實際；營收尚差＝目標－實際。"}</p></div>
+      <div class="row" style="margin:0">
+        <label class="small">實際數字<select id="coaY">${R.sub ? "" : `<option value="2026" ${R.y === 2026 ? "selected" : ""}>2026 實際（參考）</option>`}<option value="2027" ${R.y === 2027 ? "selected" : ""}>2027 實際${R.c ? "（已匯入 1-" + R.c + " 月）" : "（尚未匯入）"}</option></select></label>
+        <label class="small">從<select id="coaF">${M12.filter(m => m <= R.mx).map(m => `<option value="${m}" ${m === R.f ? "selected" : ""}>${m} 月</option>`).join("")}</select></label>
+        <label class="small">到<select id="coaT">${M12.filter(m => m <= R.mx).map(m => `<option value="${m}" ${m === R.t ? "selected" : ""}>${m} 月</option>`).join("")}</select></label>
+      </div></div>
+    <div class="chips" style="margin-top:8px">${quick.map(q => `<button class="chip ${q[0] === R.f && q[1] === R.t ? "on" : ""}" data-coar="${q[0]}-${q[1]}">${q[2]}</button>`).join("")}</div>
+    ${R.y === 2027 && !R.c ? `<div class="ins info small" style="margin-top:10px"><b>尚未匯入 2027 實際數字</b>目前只顯示預算。每月結帳後到「資料管理」匯入部門別損益表，這裡就會出現實際、差異、剩餘預算與營收尚差；想先看參考值，可把「實際數字」切到 2026。</div>` : ""}
+    ${R.y === 2027 && R.c && R.t > R.c ? `<div class="ins warning small" style="margin-top:10px"><b>${R.c + 1}-${R.t} 月還沒有實際數字</b>這幾個月只有預算，實際會偏低、剩餘預算會偏高。要看準確的剩餘，請把「到」設成 ${R.c} 月。</div>` : ""}
+    ${R.y === 2027 && isOpsAlloc([d]) ? `<div class="ins warning small" style="margin-top:10px"><b>實際數字為估算</b>會計目前只把費用記到「營運處」，${esc(d)}的實際依預算比例分攤。</div>` : ""}
+  </div>
+  <div class="grid kpis" style="margin-top:14px">${tiles.join("")}</div>
+  ${charts}
+  <div class="card" style="margin-top:14px"><h3>各會計科目：實際 vs 預算</h3><p class="hint">滑鼠停在列上可看科目用途。收入：實際多於目標是好事；成本費用：實際少於預算是好事（綠＝有利、紅＝不利）。</p>${table}</div>`;
+}
+function coaRangeCharts() {
+  const D = coaRangePanel.data; if (!D) return;
+  const w = v => Math.round(v / 1000) / 10;
+  const dn = (id, key) => {
+    const cs = D.cats.filter(x => x[key] > 0), tot = cs.reduce((s, x) => s + x[key], 0);
+    mount(id, { type: "doughnut", data: { labels: cs.map(x => x.t), datasets: [{ data: cs.map(x => x[key]), backgroundColor: cs.map(x => css(x.c)), borderColor: css("--surface"), borderWidth: 2 }] },
+      options: { responsive: true, maintainAspectRatio: false, animation: false, cutout: "58%",
+        plugins: { title: { display: true, text: (key === "a" ? D.aLab : D.bLab) + "｜" + wan(tot), color: css("--text-2"), font: { weight: "600" } },
+          legend: { position: "bottom", labels: { color: css("--text-2"), boxWidth: 10, boxHeight: 10, usePointStyle: true, font: { size: 11 } } },
+          tooltip: { callbacks: { label: c => " " + c.label + "：" + fmt(c.parsed) + "（" + pct(tot ? c.parsed / tot : null) + "）" } } } } });
+  };
+  if (D.hasA) dn("cpA", "a"); dn("cpB", "b");
+  const labels = D.cats.map(x => x.t);
+  const hopt = { indexAxis: "y", scales: { x: { stacked: true, ticks: { color: css("--text-2"), callback: v => v + "萬" }, grid: { color: css("--line") } }, y: { stacked: true, ticks: { color: css("--text-2") }, grid: { display: false } } },
+    plugins: { legend: { position: "top", align: "start", labels: { color: css("--text-2"), boxWidth: 12, boxHeight: 12, usePointStyle: true } }, tooltip: { callbacks: { label: c => " " + c.dataset.label + "：" + c.parsed.x.toLocaleString() + " 萬" } } } };
+  if (D.hasA && !D.ref) {
+    mount("cpU", chartBase("bar", { labels, datasets: [
+      bar("已用", D.cats.map(x => w(Math.min(x.a, x.b))), css("--s1")),
+      bar("剩餘", D.cats.map(x => w(Math.max(0, x.b - x.a))), css("--surface-2"), { borderColor: css("--line"), borderWidth: 1 }),
+      bar("超支", D.cats.map(x => w(Math.max(0, x.a - x.b))), css("--crit"))] }, hopt));
+  } else {
+    const ds = [bar(D.bLab, D.cats.map(x => w(x.b)), css("--s2"))];
+    if (D.hasA) ds.unshift(bar(D.aLab, D.cats.map(x => w(x.a)), css("--s1")));
+    const o = JSON.parse(JSON.stringify({ indexAxis: "y" })); o.scales = { x: { ticks: { color: css("--text-2"), callback: v => v + "萬" }, grid: { color: css("--line") } }, y: { ticks: { color: css("--text-2") }, grid: { display: false } } };
+    o.plugins = hopt.plugins;
+    mount("cpU", chartBase("bar", { labels, datasets: ds }, o));
+  }
+  if (document.getElementById("cpR")) {
+    const ds = [bar(D.bLab + "目標", D.revL.map(a => w(D.B[a.code] || 0)), css("--s2"))];
+    if (D.hasA) ds.push(bar(D.aLab, D.revL.map(a => w(D.A[a.code] || 0)), css("--s1")));
+    const o = { indexAxis: "y", scales: { x: { ticks: { color: css("--text-2"), callback: v => v + "萬" }, grid: { color: css("--line") } }, y: { ticks: { color: css("--text-2") }, grid: { display: false } } }, plugins: hopt.plugins };
+    mount("cpR", chartBase("bar", { labels: D.revL.map(a => a.code + " " + a.name), datasets: ds }, o));
+  }
+}
 VIEWS.coa = () => {
   const lim = isLimited();
   const d = lim ? role().dept : (S.coaDept || "短租處");
   const chips = lim ? "" : `<div class="chips" role="tablist">${COA_DEPTS.concat(["全部科目表"]).map(x => `<button class="chip ${x === d ? "on" : ""}" data-coad="${x}" role="tab" aria-selected="${x === d}">${x}</button>`).join("")}</div>`;
   const search = `<input type="text" id="coaQ" placeholder="搜尋：代碼、科目、用途或預算品項，例如 6100、伙食、Ragic" style="width:100%;max-width:380px">`;
+  coaRangePanel.data = null;
   if (d === "全部科目表") return `<div class="card"><h3>科目對照說明</h3><p class="hint">全公司所有會計科目，含 2026 使用的處與對應的預算品項。</p>${chips}<div class="row" style="margin-top:12px">${search}</div>${coaTable()}</div>`;
-  const A = actual([d], M12, 2026), B = budget([d], M12, S.scen), TA = totals(A), TB = totals(B);
-  const no26 = !(TA.rev || TA.opx || TA.cogs);
+  const R = coaRange(d);
+  const A = actual([d], R.M, R.y), B = budget([d], R.M, S.scen);
+  const hasA = Object.keys(A).some(k => A[k]);
+  const aLab = (R.y === 2026 ? "2026 實際" : "2027 實際") + "（" + R.lab + "）", bLab = "2027 預算（" + R.lab + "）";
+  const TA = totals(A), TB = totals(B);
   const showAll = !!S.coaAll;
   const costBase = TA.cogs + TA.opx, costBaseB = TB.cogs + TB.opx;
   // 業務線配對
@@ -1135,51 +1276,54 @@ VIEWS.coa = () => {
     const r = lineSum(A, L, "rev"), c = lineSum(A, L, "cost"), rb = lineSum(B, L, "rev"), cb = lineSum(B, L, "cost");
     return { L, r, c, rb, cb };
   }).filter(x => x.r || x.c || x.rb || x.cb);
-  const pairHtml = pairs.length ? `<div class="card" style="margin-top:14px"><h3>收入與成本怎麼配對</h3><p class="hint">同一門生意的收入科目扣掉它的直接成本科目，就是這門生意的毛利。</p><div class="pairs">` +
-    pairs.map(x => { const m = x.r ? (x.r - x.c) / x.r : null, mb = x.rb ? (x.rb - x.cb) / x.rb : null; return `<div class="pair"><div class="pair-h">${x.L.name}</div>
+  const pairHtml = pairs.length ? `<div class="card" style="margin-top:14px"><h3>收入與成本怎麼配對</h3><p class="hint">同一門生意的收入科目扣掉它的直接成本科目，就是這門生意的毛利（${R.lab}）。</p><div class="pairs">` +
+    pairs.map(x => { const m = ratio(x.r - x.c, x.r), mb = ratio(x.rb - x.cb, x.rb); return `<div class="pair"><div class="pair-h">${x.L.name}</div>
       <div class="small muted">收入 ${x.L.rev.join("、")}　－　成本 ${x.L.cost.join("、")}</div>
-      <div class="pair-n"><span>2026 毛利 <b class="${x.r - x.c < 0 ? "neg" : ""}">${fmt(x.r - x.c)}</b>（${pct(m)}）</span><span>2027 預算毛利 <b>${fmt(x.rb - x.cb)}</b>（${pct(mb)}）</span></div></div>`; }).join("") + `</div></div>` : "";
+      <div class="pair-n">${hasA ? `<span>實際毛利 <b class="${x.r - x.c < 0 ? "neg" : ""}">${fmt(x.r - x.c)}</b>（${pct(m)}）</span>` : ""}<span>預算毛利 <b>${fmt(x.rb - x.cb)}</b>（${pct(mb)}）</span></div></div>`; }).join("") + `</div></div>` : "";
   const groups = COA_GROUPS.map(g => {
-    const list = COA.filter(a => g.f(a) && (showAll || A[a.code] || B[a.code]));
+    const list = COA.filter(a => g.f(a) && (showAll || A[a.code] || B[a.code] || coaUsers(a.code).indexOf(d) >= 0));
     if (!list.length) return "";
-    const base26 = g.base === "rev" ? TA.rev : costBase, base27 = g.base === "rev" ? TB.rev : costBaseB;
-    const sum26 = list.reduce((s, a) => s + (A[a.code] || 0), 0), sum27 = list.reduce((s, a) => s + (B[a.code] || 0), 0);
+    const isRev = g.base === "rev";
+    const baseA = isRev ? TA.rev : costBase, baseB = isRev ? TB.rev : costBaseB;
+    const sumA = sumOf(A, list), sumB = sumOf(B, list);
     return `<section class="cgroup" style="--gc:var(${g.c})"><div class="cgroup-h"><div><h3>${g.t}</h3><p class="hint" style="margin:0">${g.s}</p></div>
-      <div class="cgroup-t small"><span>2026 實績 <b>${fmt(sum26)}</b></span><span>2027 預算 <b>${fmt(sum27)}</b></span></div></div>` +
+      <div class="cgroup-t small">${hasA ? `<span>實際 <b>${fmt(sumA)}</b></span>` : ""}<span>預算 <b>${fmt(sumB)}</b></span>${hasA && sumB ? `<span>${isRev ? "達成" : "已用"} <b>${useRate(sumA, sumB)}</b></span>` : ""}</div></div>` +
       list.map(a => {
-        const v = A[a.code] || 0, b = B[a.code] || 0, sh = base26 ? Math.abs(v) / base26 : 0, items = coaItemsFor(a.code, d);
+        const v = A[a.code] || 0, b = B[a.code] || 0, shA = baseA ? Math.abs(v) / baseA : 0, shB = baseB ? Math.abs(b) / baseB : 0, items = coaItemsFor(a.code, d);
         const q = (a.code + a.name + a.desc + (COA_TIPS[a.code] || "") + items.join("")).toLowerCase();
+        const r = b - v, remT = !hasA || (!b && !v) ? "" : isRev ? (r > 0 ? "尚差 " + fmt(r) : "超標 " + fmt(-r)) : (r >= 0 ? (R.y === 2026 ? "預算多 " : "剩 ") + fmt(r) : (R.y === 2026 ? "預算少 " : "超支 ") + fmt(-r));
         return `<div class="acc" data-q="${esc(q)}">
           <div class="acc-code">${a.code}</div>
           <div class="acc-main"><div class="acc-name">${a.name}${a.code === "6460" || a.code === "6120" || a.code === "6160" || a.code === "6250" ? ' <span class="tag">說明書科目</span>' : ""}</div>
             <div class="small">${esc(a.desc)}</div>${COA_TIPS[a.code] ? `<div class="acc-tip small">${esc(COA_TIPS[a.code])}</div>` : ""}</div>
-          <div class="acc-num"><div class="small muted">2026 實績（1-10月）</div><div class="acc-v ${v < 0 ? "neg" : ""}">${v ? fmt(v) : "—"}</div>
-            <div class="meter" title="占本處${g.base === "rev" ? "營收" : "成本＋費用"} ${pct(sh)}"><i style="width:${Math.min(100, sh * 100).toFixed(1)}%"></i></div>
-            <div class="small muted">占本處${g.base === "rev" ? "營收" : "成本費用"} ${base26 ? pct(sh) : "—"}</div></div>
-          <div class="acc-num"><div class="small muted">2027 預算（${S.scen}）</div><div class="acc-v">${b ? fmt(b) : "—"}</div>
-            <div class="small muted">${v && b && !no26 ? "較 2026 年化 " + pct(b / (v / 10 * 12) - 1) : (b && !v ? "2027 新增" : "")}</div></div>
+          <div class="acc-num"><div class="small muted">${aLab}</div><div class="acc-v ${v < 0 ? "neg" : ""}">${hasA ? (v ? fmt(v) : "—") : '<span class="small muted">待匯入</span>'}</div>
+            ${hasA ? `<div class="meter" title="占本處${isRev ? "營收" : "成本＋費用"} ${pct(shA)}"><i style="width:${Math.min(100, shA * 100).toFixed(1)}%"></i></div><div class="small muted">占本處${isRev ? "營收" : "成本費用"} ${baseA ? pct(shA) : "—"}</div>` : ""}</div>
+          <div class="acc-num"><div class="small muted">${bLab}</div><div class="acc-v">${b ? fmt(b) : "—"}</div>
+            <div class="meter" title="占本處${isRev ? "營收目標" : "成本費用預算"} ${pct(shB)}"><i style="width:${Math.min(100, shB * 100).toFixed(1)}%;opacity:.55"></i></div>
+            <div class="small ${hasA && r < 0 && !isRev ? "neg" : "muted"}">${remT || ("占預算 " + (baseB ? pct(shB) : "—"))}${hasA && b ? "｜" + (isRev ? "達成 " : "已用 ") + useRate(v, b) : ""}</div></div>
           <div class="acc-items">${items.length ? `<div class="small muted">對應預算品項</div>` + items.map(x => `<span class="tag">${esc(x)}</span>`).join("") : '<span class="small muted">預算系統沒有對應品項</span>'}</div>
         </div>`;
       }).join("") + `</section>`;
   }).join("");
-  const used = COA.filter(a => A[a.code] || B[a.code]);
-  const cnt = k => used.filter(a => k === "rev" ? a.sec === "rev" : k === "cogs" ? a.sec === "cogs" : a.sec !== "rev" && a.sec !== "cogs").length;
+  const usedAll = COA.filter(a => coaUsers(a.code).indexOf(d) >= 0);
+  const cnt = k => usedAll.filter(a => k === "rev" ? a.sec === "rev" : k === "cogs" ? a.sec === "cogs" : a.sec !== "rev" && a.sec !== "cogs").length;
   return `<div class="card"><h3>${esc(d)}的會計科目</h3>
-    <p class="hint">${lim ? "這裡只列你這一處用到的科目。" : "選一個處，只看該處用到的科目。"}依「收入 → 直接成本 → 各類費用」排列，每個科目附白話用途、注意事項、2026 實績占比、2027 預算與預算系統裡的對應品項。</p>
+    <p class="hint">${lim ? "這裡只列你這一處用到的科目。" : "選一個處，只看該處用到的科目。"}先看自選月份的「實際 vs 預算」總表與圖，再往下看每個科目的白話用途、注意事項與預算品項。本處用到 ${usedAll.length} 個科目（收入 ${cnt("rev")}｜直接成本 ${cnt("cogs")}｜費用 ${cnt("opx")}）。</p>
     ${chips}
-    <div class="coa-sum">
-      <div><div class="small muted">本處用到的科目</div><div class="kv">${used.length} 個</div><div class="small muted">收入 ${cnt("rev")}｜直接成本 ${cnt("cogs")}｜費用 ${cnt("opx")}</div></div>
-      <div><div class="small muted">2026 營收（1-10月）</div><div class="kv">${wan(TA.rev)}</div><div class="small muted">毛利率 ${pct(TA.gpm)}</div></div>
-      <div><div class="small muted">2026 成本＋費用</div><div class="kv">${wan(costBase)}</div><div class="small muted">人事占 ${pct(costBase ? TA.pers / costBase : null)}</div></div>
-      <div><div class="small muted">2026 稅前淨利</div><div class="kv ${TA.pbt < 0 ? "neg" : ""}">${wan(TA.pbt)}</div><div class="small muted">2027 預算 ${wan(TB.pbt)}</div></div>
-    </div>
-    ${no26 ? `<div class="ins info small"><b>2026 沒有本處的實績</b>${OPS_SUB.indexOf(d) >= 0 ? d + "的費用在 2026 年會計帳都記在營運處，沒有分開；這裡只顯示 2027 預算。請財務處 2027 年起分開入帳。" : "此處 2026 年沒有入帳數字。"}</div>` : ""}
-    <div class="row" style="margin-top:12px">${search}<label class="small" style="flex-direction:row;display:flex;gap:6px;align-items:center"><input type="checkbox" id="coaAll" ${showAll ? "checked" : ""}> 也顯示本處沒用到的科目</label></div>
-  </div>${pairHtml}<div class="cgroups">${groups}</div>`;
+  </div>${coaRangePanel(d, R)}${pairHtml}
+  <div class="card" style="margin-top:14px"><h3>科目說明卡</h3><p class="hint">數字跟著上方選的月份（${R.lab}）。</p>
+    <div class="row" style="margin:0">${search}<label class="small" style="flex-direction:row;display:flex;gap:6px;align-items:center"><input type="checkbox" id="coaAll" ${showAll ? "checked" : ""}> 也顯示本處沒用到的科目</label></div></div>
+  <div class="cgroups">${groups}</div>`;
 };
 AFTER.coa = () => {
   main.querySelectorAll("[data-coad]").forEach(b => b.onclick = () => { S.coaDept = b.dataset.coad; render(); });
+  main.querySelectorAll("[data-coar]").forEach(b => b.onclick = () => { const [f, t] = b.dataset.coar.split("-").map(Number); S.coaF = f; S.coaT = t; render(); });
+  const y = document.getElementById("coaY"); if (y) y.onchange = () => { S.coaY = +y.value; const mx = S.coaY === 2026 ? 10 : 12; if (S.coaT > mx) S.coaT = mx; if (S.coaF > mx) S.coaF = 1; render(); };
+  const f = document.getElementById("coaF"), t = document.getElementById("coaT");
+  if (f) f.onchange = () => { S.coaF = +f.value; if (S.coaT < S.coaF) S.coaT = S.coaF; render(); };
+  if (t) t.onchange = () => { S.coaT = +t.value; if (S.coaF > S.coaT) S.coaF = S.coaT; render(); };
   const all = document.getElementById("coaAll"); if (all) all.onchange = () => { S.coaAll = all.checked; render(); };
+  coaRangeCharts();
   coaQ.addEventListener("input", () => {
     const q = coaQ.value.trim().toLowerCase();
     main.querySelectorAll("[data-q]").forEach(el => { el.style.display = !q || el.dataset.q.indexOf(q) >= 0 ? "" : "none"; });
