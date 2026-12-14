@@ -406,7 +406,8 @@ function totals(h) {
 // 欄位（月或期間）
 function columns() {
   const dept = !!scopeDepts();
-  return M12.map(m => {
+  // 2026 只有 1-10 月的報表，11、12 月沒有資料就不列
+  return M12.filter(m => S.year !== 2026 || m <= 10).map(m => {
     if (S.year === 2026 && dept && ACT2026.estDept[m]) return { label: m + "月（估）", m: [m], note: "部門損益表只有 7-9 月季合計，單月依公司月報同科目比例分攤（估算）" };
     if (S.year === 2026 && dept && m <= 2) return { label: m + "月（估）", m: [m], note: "1-2 月公司尚未分部門，依各處 3-10 月同科目占比分攤（估算）" };
     if (S.year === 2026 && m === 10) return { label: "10月", m: [m], note: "由 1-10 月累計報表推算，含前期調整" };
@@ -432,6 +433,9 @@ const periodLabel = () => (periods().find(x => x[0] === S.period) || ["", ""])[1
 const fmt = v => (v == null || isNaN(v)) ? "—" : Math.round(v).toLocaleString("en-US");
 const wan = v => (v == null || isNaN(v)) ? "—" : (v / 10000).toLocaleString("en-US", { maximumFractionDigits: 1, minimumFractionDigits: 1 }) + " 萬";
 const pct = (v, d) => (v == null || !isFinite(v)) ? "—" : (v * 100).toFixed(d == null ? 1 : d) + "%";
+const MINBASE = 50000;
+const ratio = (n, d) => { if (!d || Math.abs(d) < MINBASE) return null; const r = n / d; return Math.abs(r) > 5 ? null : r; };
+const isCC = t => t.rev <= 0.2 * (t.cogs + t.opx);   // 成本中心：營收不到成本費用的 2 成
 const sgn = v => v > 0 ? "+" + fmt(v) : fmt(v);
 const esc = s => String(s == null ? "" : s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
@@ -569,14 +573,14 @@ function insights() {
     }
     // 預算合理性：與 2026 年化實績比較
     const a26 = totals(actual(depts, M12, 2026));
-    const n26 = depts ? 8 : 10;   // 部門別 2026 只有 3-10 月（8 個月）
+    const n26 = 10;   // 2026 有 1-10 月（部門別 1-2 月為分攤估算）
     const ann = a26.rev / n26 * 12, b27 = totals(budget(depts, M12));
     if (ann && b27.rev && !isCost) {
       const g = b27.rev / ann - 1;
       push(g > 0.3 ? "warning" : "info", `2027 預算營收較 2026 年化實績 ${g >= 0 ? "成長" : "減少"} ${pct(Math.abs(g))}`,
         `2026 年化營收約 ${fmt(ann)}（以 ${n26} 個月推算），2027 預算 ${fmt(b27.rev)}，平均每月需多 ${fmt((b27.rev - ann) / 12)}。` + (g > 0.3 ? "成長幅度大，建議把成長拆到驅動因子（房數、出租率、件數），每月追蹤。" : ""));
     }
-    if (!c) { const TBp = TB; if (TBp.rev) push("info", `${periodLabel()}預算毛利率 ${pct(TBp.gpm)}、營業利益率 ${pct(TBp.opm)}`, `預算營收 ${fmt(TBp.rev)}、成本 ${fmt(TBp.cogs)}、費用 ${fmt(TBp.opx)}、稅前淨利 ${fmt(TBp.pbt)}。`); }
+    if (!c) { const TBp = TB; if (TBp.rev && !isCC(TBp)) push("info", `${periodLabel()}預算毛利率 ${pct(TBp.gpm)}、營業利益率 ${pct(TBp.opm)}`, `預算營收 ${fmt(TBp.rev)}、成本 ${fmt(TBp.cogs)}、費用 ${fmt(TBp.opx)}、稅前淨利 ${fmt(TBp.pbt)}。`); }
     return out;
   }
   if (!hasAct) { push("info", "此範圍與期間沒有實績資料", "2026 年部門別資料從 3 月開始（1-2 月尚未分部門），請改選其他月份、季別或全年。"); return out; }
@@ -630,10 +634,11 @@ VIEWS.overview = () => {
     const c = closed2027(), B = totals(budget(depts, months));
     const bm = months.filter(m => m <= c), Ac = totals(actual(depts, bm)), Bc = totals(budget(depts, bm));
     const t = (lab, b, a, ab, sec) => `<div class="card kpi"><div class="lab">${lab}</div><div class="val">${wan(b)}</div>
-      <div class="cmp">期間預算${c ? `｜已結帳月 實際 ${wan(a)} vs 預算 ${wan(ab)}，<span class="${favorable(sec, a - ab) ? "pos" : "neg"}">${sgn(a - ab)}</span>` : "｜尚無實際數字"}</div></div>`;
+      <div class="cmp">${c ? "期間預算" : periodLabel() + "預算"}${c ? `｜已結帳月 實際 ${wan(a)} vs 預算 ${wan(ab)}，<span class="${favorable(sec, a - ab) ? "pos" : "neg"}">${sgn(a - ab)}</span>` : ""}</div></div>`;
     tiles = t("營業收入", B.rev, Ac.rev, Bc.rev, "rev") + t("營業成本", B.cogs, Ac.cogs, Bc.cogs, "cogs") + t("營業費用", B.opx, Ac.opx, Bc.opx, "opx") +
       t("稅前淨利", B.pbt, Ac.pbt, Bc.pbt, "res") +
-      `<div class="card kpi"><div class="lab">營收達成率（已結帳月）</div><div class="val">${c && Bc.rev ? pct(Ac.rev / Bc.rev) : "—"}</div><div class="cmp">預算毛利率 ${pct(B.gpm)}｜營業利益率 ${pct(B.opm)}</div></div>`;
+      (c && Bc.rev ? `<div class="card kpi"><div class="lab">營收達成率（已結帳月）</div><div class="val">${pct(Ac.rev / Bc.rev)}</div><div class="cmp">${isCC(B) ? "成本中心，不計毛利率" : "預算毛利率 " + pct(ratio(B.gp, B.rev)) + "｜營業利益率 " + pct(ratio(B.op, B.rev))}</div></div>`
+        : B.rev > 0.2 * (B.cogs + B.opx) ? `<div class="card kpi"><div class="lab">預算毛利率</div><div class="val">${pct(B.gpm)}</div><div class="cmp">預算營業利益率 ${pct(B.opm)}</div></div>` : "");
   } else {
     const t = (lab, v, sub) => `<div class="card kpi"><div class="lab">${lab}</div><div class="val">${v}</div><div class="cmp">${sub}</div></div>`;
     // 成本中心（營收不到成本費用的 2 成，例如營運處）：比率沒有意義，改顯示占比與金額
@@ -680,24 +685,28 @@ VIEWS.pl = () => {
   const P = actual(depts, months), PB = is27 ? budget(depts, months) : null;
   const bm = months.filter(m => m <= c), Ac = is27 ? actual(depts, bm) : null, Bc = is27 ? budget(depts, bm) : null;
   const full = is27 ? budget(depts, M12) : null, rest = is27 ? budget(depts, M12.filter(m => m > c)) : null;
-  const TP = totals(P), base = is27 ? totals(PB).rev : TP.rev;
+  const TP = totals(P), TT = is27 ? totals(PB) : TP;
+  // 成本中心（如營運處）營收很少，「占營收」會是上千 %，改用「占成本費用」
+  const cc = TT.rev <= 0.2 * (TT.cogs + TT.opx), base = cc ? TT.cogs + TT.opx : TT.rev, baseLab = cc ? "占成本費用" : "占營收";
+  const live = is27 && c > 0;          // 2027 已有實際數字才列「已結帳月」比較欄
+  const extra = live ? 6 : 2;
   const showNote = S.plNote !== false;
   const noteTh = showNote ? `<th class="l">說明／相關處</th>` : "";
   const head = `<tr><th class="l">代碼</th><th class="l">會計科目</th>${noteTh}${cols.map((x, i) => `<th title="${esc(x.note || "")}">${x.label}${is27 && x.m[0] > c ? "<br><span class='muted small'>預算</span>" : ""}</th>`).join("")}` +
-    (is27 ? `<th>${periodLabel()}<br>預算</th><th>已結帳月<br>預算</th><th>已結帳月<br>實際</th><th>差異</th><th>達成率</th><th>全年預估</th>` : `<th>${periodLabel()}<br>合計</th><th>占營收</th>`) + `</tr>`;
+    (live ? `<th>${periodLabel()}<br>預算</th><th>已結帳月<br>預算</th><th>已結帳月<br>實際</th><th>差異</th><th>達成率</th><th>全年預估</th>` : `<th>${periodLabel()}<br>${is27 ? "預算" : "合計"}</th><th>${baseLab}</th>`) + `</tr>`;
   const cells = (getter, sec, bold) => {
     let h = cols.map((x, i) => { const v = getter(colData[i]); return `<td class="${is27 && x.m[0] > c ? "est" : ""}${v < 0 ? " neg" : ""}">${v ? fmt(v) : "—"}</td>`; }).join("");
-    if (is27) {
+    if (live) {
       const b = getter(PB), bc = getter(Bc), ac = getter(Ac), d = ac - bc, f = getter(Ac) + getter(rest);
-      h += `<td>${fmt(b)}</td><td>${c ? fmt(bc) : "—"}</td><td>${c ? fmt(ac) : "—"}</td><td class="${c ? (favorable(sec, d) ? "pos" : "neg") : ""}">${c ? sgn(d) : "—"}</td><td>${c && bc ? pct(ac / bc) : "—"}</td><td>${fmt(f)}</td>`;
-    } else { const v = getter(P); h += `<td${v < 0 ? ' class="neg"' : ""}>${fmt(v)}</td><td>${base ? pct(v / base) : "—"}</td>`; }
+      h += `<td>${fmt(b)}</td><td>${fmt(bc)}</td><td>${fmt(ac)}</td><td class="${favorable(sec, d) ? "pos" : "neg"}">${sgn(d)}</td><td>${Math.abs(bc) >= MINBASE ? pct(ac / bc) : "—"}</td><td>${fmt(f)}</td>`;
+    } else { const v = getter(is27 ? PB : P); h += `<td${v < 0 ? ' class="neg"' : ""}>${fmt(v)}</td><td>${base && !(cc && (sec === "rev" || sec === "res")) ? pct(v / base) : "—"}</td>`; }
     return h;
   };
   let body = "";
   const tot = (label, key, sec) => { body += `<tr class="tot"><td></td><td class="l">${label}</td>${showNote ? "<td></td>" : ""}${cells(h => totals(h)[key], sec)}</tr>`; };
   const sec = key => {
     const list = COA.filter(a => a.sec === key && [P, PB, Ac, full].concat(colData).some(h => h && h[a.code]));
-    body += `<tr class="sec"><td colspan="${cols.length + (is27 ? 8 : 4) + (showNote ? 1 : 0)}">${SEC_NAME[key]}</td></tr>`;
+    body += `<tr class="sec"><td colspan="${cols.length + 2 + extra + (showNote ? 1 : 0)}">${SEC_NAME[key]}</td></tr>`;
     list.forEach(a => { body += `<tr><td class="code">${a.code}</td><td class="l" title="${esc(a.desc + (COA_TIPS[a.code] ? "｜提醒：" + COA_TIPS[a.code] : ""))}">${a.name}</td>${showNote ? noteCell(a) : ""}${cells(h => (h && h[a.code]) || 0, a.sec)}</tr>`; });
   };
   sec("rev"); tot("營業收入淨額", "rev", "rev"); sec("cogs"); tot("營業成本合計", "cogs", "cogs"); tot("營業毛利", "gp", "res");
@@ -708,7 +717,7 @@ VIEWS.pl = () => {
     return `<td class="l pl-note"><div>${esc(a.desc)}</div><div class="pl-users">${us.map(x => `<span class="tag${mine.indexOf(x) >= 0 ? " on" : ""}">${x}</span>`).join("") || '<span class="muted">尚無處使用</span>'}</div></td>`;
   }
   return `<div class="card"><h3>損益明細（依財務處會計科目）｜${esc(S.scope)}</h3>
-  <p class="hint">${is27 ? `月份欄：已結帳月顯示實際（黑字），未結帳月顯示預算（灰色斜體）＝滾動預估。差異以「實際－預算」計，綠色有利、紅色不利。全年預估＝已結帳實際＋未來月份預算。` :
+  <p class="hint">${is27 ? `${live ? "月份欄：已結帳月顯示實際（黑字），未結帳月顯示預算（灰色斜體）＝滾動預估。差異以「實際－預算」計，綠色有利、紅色不利。全年預估＝已結帳實際＋未來月份預算。" : "目前還沒有 2027 實際數字，表內為各月預算；匯入實際數字後會自動加上「已結帳月實際、差異、達成率、全年預估」欄。"}${cc ? "此範圍是成本中心，比例欄以成本＋費用為分母。" : ""}` :
     `排列與財務處綜合損益表相同，可逐科目核對。「說明／相關處」欄列出白話用途與會用到它的處（深色＝目前所選範圍），滑鼠停在科目名稱上可看提醒；欄位可用右上角開關隱藏。${depts ? "部門別：1-2 月公司尚未分部門，依各處 3-10 月同科目占比分攤（估算，欄位標「估」），所以各處加總＝全公司；3-9 月為各月部門損益表；10 月＝1-10 月累計減 3-9 月，含月報印出後的前期調整（詳見資料管理）。" : "10 月含 1-10 月累計報表的前期調整。"} 6010 薪資支出一律為不含獎金、特休的本薪。`}</p>
   <div class="row" style="justify-content:flex-end;margin:-4px 0 8px"><label class="small" style="flex-direction:row;display:flex;gap:6px;align-items:center"><input type="checkbox" id="plNote" ${showNote ? "checked" : ""}> 顯示「說明／相關處」欄</label></div>
   <div class="tablewrap"><table class="pl-table${showNote ? " has-note" : ""}">${head}${body}</table></div></div>` + plChartsHtml();
@@ -740,7 +749,7 @@ function plChartsHtml() {
   const topShare = i => { const L = LINES.find(x => x.name === top.n); return T[i].rev ? lineSum(src[i], L, "rev") / T[i].rev : null; };
   const t1 = top ? `最大收入來源是「${top.n}」，占${periodLabel()}營收 ${pct(TP.rev ? top.v / TP.rev : null)}；占比由 ${lab(f)} 的 ${pct(topShare(f))} 變為 ${lab(l)} 的 ${pct(topShare(l))}。` : "";
   // 2 獲利率
-  const om = idx.filter(i => T[i].rev).map(i => ({ i, g: T[i].gpm, o: T[i].opm }));
+  const om = idx.filter(i => T[i].rev >= MINBASE && ratio(T[i].op, T[i].rev) != null).map(i => ({ i, g: T[i].gpm, o: T[i].opm }));
   const best = om.slice().sort((a, b) => b.o - a.o)[0], worst = om.slice().sort((a, b) => a.o - b.o)[0];
   const avgG = om.length ? om.reduce((s, x) => s + x.g, 0) / om.length : null;
   const t2 = best ? `平均毛利率 ${pct(avgG)}。營業利益率最好是 ${lab(best.i)}（${pct(best.o)}），最差是 ${lab(worst.i)}（${pct(worst.o)}）；兩者差距主要來自${Math.abs(T[best.i].gpm - T[worst.i].gpm) > 0.1 ? "毛利率變動（定價或直接成本）" : "營收規模不同、固定費用分攤"}。` : "";
@@ -769,6 +778,12 @@ function plChartsHtml() {
   }
   const card = (id, title, hint, take, tall) => `<div class="card"><h3>${title}</h3><p class="hint">${hint}</p><div class="chartbox"${tall ? ' style="height:340px"' : ""}><canvas id="${id}"></canvas></div><div class="ins info small" style="margin-top:10px"><b>重點解讀</b>${take}</div></div>`;
   const note = is27 ? "已結帳月為實際，其餘為預算" : (D.depts ? "部門別月報" : "公司別月報");
+  // 成本中心（如營運處）：營收結構、獲利率、從營收到淨利、損益兩平都沒有意義，只留費用分析
+  const CC = TP.rev <= 0.2 * (TP.cogs + TP.opx);
+  if (CC) return `<h3 style="margin:22px 0 10px">圖表分析｜${esc(S.scope)}｜${periodLabel()}</h3><div class="ins info small"><b>成本中心：只看費用</b>此範圍幾乎沒有營收，營收結構、毛利率、損益兩平等指標沒有意義，下面只列費用結構與主要費用科目。</div><div class="grid two">` +
+    card("pc3", "營業費用結構（依性質）", "人事、場地、行銷、營運雜支、專業服務、其他｜單位：萬元", t3) +
+    card("pc5", "前 10 大成本與費用科目", periodLabel() + "｜依會計科目｜單位：萬元", t5, true) +
+    `</div>`;
   return `<h3 style="margin:22px 0 10px">圖表分析｜${esc(S.scope)}｜${periodLabel()}</h3><div class="grid two">` +
     card("pc1", "營收結構（依業務線）", "各期營收由哪些業務線組成｜" + note + "｜單位：萬元", t1) +
     card("pc2", "毛利率與營業利益率", "各期獲利率走勢｜單位：%", t2) +
@@ -788,7 +803,7 @@ AFTER.pl = () => {
   const LS1 = LINES.map((L, k) => ({ L, k, d: idx.map(i => lineSum(src[i], L, "rev")) })).filter(x => x.d.some(v => v));
   mount("pc1", chartBase("bar", { labels, datasets: LS1.map(x => bar(x.L.name, x.d, css(LINE_COLORS[x.k]), { stack: "r", maxBarThickness: 34 })) }, stacked));
   // 2
-  mount("pc2", chartBase("line", { labels, datasets: [lineDs("毛利率", idx.map(i => T[i].rev ? +(T[i].gpm * 100).toFixed(1) : null), css("--s1")), lineDs("營業利益率", idx.map(i => T[i].rev ? +(T[i].opm * 100).toFixed(1) : null), css("--s2"))] },
+  mount("pc2", chartBase("line", { labels, datasets: [lineDs("毛利率", idx.map(i => ratio(T[i].gp, T[i].rev) != null ? +(T[i].gpm * 100).toFixed(1) : null), css("--s1")), lineDs("營業利益率", idx.map(i => ratio(T[i].op, T[i].rev) != null ? +(T[i].opm * 100).toFixed(1) : null), css("--s2"))] },
     { plugins: { legend: { position: "top", align: "start", labels: { color: text2, boxWidth: 12, boxHeight: 12, usePointStyle: true } }, tooltip: { callbacks: { label: c => " " + c.dataset.label + "：" + c.parsed.y + "%" } } },
       scales: { x: { ticks: { color: text2 }, grid: { display: false } }, y: { ticks: { color: text2, callback: v => v + "%" }, grid: { color: line } } } }));
   // 3
@@ -817,26 +832,27 @@ AFTER.pl = () => {
 
 VIEWS.compare = () => {
   const months = periodMonths(), is27 = S.year === 2027;
-  const units = ACC_DEPTS.map(d => ({ n: d, depts: [d] })).concat(is27 ? OPS_SUB.map(d => ({ n: "　└ " + d, depts: [d] })) : []).concat(Object.keys(GROUPS).map(g => ({ n: "群組：" + g, depts: GROUPS[g], grp: 1 })));
+  const units = ACC_DEPTS.map(d => ({ n: d, depts: [d] })).concat(is27 ? OPS_SUB.map(d => ({ n: "　└ " + d, depts: [d] })) : []).concat(Object.keys(GROUPS).filter(g => !(GROUPS[g].length === 1 && ACC_DEPTS.indexOf(GROUPS[g][0]) >= 0)).map(g => ({ n: "群組：" + g, depts: GROUPS[g], grp: 1 })));
   units.push({ n: "全公司", depts: null, grp: 1 });
+  const live = is27 && closed2027() > 0;   // 沒有 2027 實際數字時，不列實際與差異欄
   const rows = units.map(u => {
     const A = totals(actual(u.depts, months)), B = is27 ? totals(budget(u.depts, months)) : null;
     return Object.assign(u, { A, B });
   });
   const cols = is27
-    ? ["營收預算", "成本預算", "費用預算", "稅前淨利預算", "預算毛利率", "預算人事費率", "營收實際", "稅前淨利實際", "淨利差異"]
+    ? ["營收預算", "成本預算", "費用預算", "稅前淨利預算", "預算毛利率", "預算人事費率"].concat(live ? ["營收實際", "稅前淨利實際", "淨利差異"] : [])
     : ["營業收入", "營業成本", "營業費用", "稅前淨利", "毛利率", "人事費率", "淨利率", "占全公司營收"];
   const all = rows[rows.length - 1].A;
   const cc = t => t.rev <= 0.2 * (t.cogs + t.opx);   // 成本中心（營收不到成本費用的 2 成）不計比率
   const rt = (t, v) => cc(t) ? "成本中心" : pct(v);
   const tr = r => {
     const A = r.A, B = r.B;
-    const v = is27 ? [fmt(B.rev), fmt(B.cogs), fmt(B.opx), fmt(B.pbt), rt(B, B.gpm), rt(B, B.rev ? B.pers / B.rev : null), fmt(A.rev), fmt(A.pbt), closed2027() ? sgn(A.pbt - totals(budget(r.depts, periodMonths().filter(m => m <= closed2027()))).pbt) : "—"]
+    const v = is27 ? [fmt(B.rev), fmt(B.cogs), fmt(B.opx), fmt(B.pbt), rt(B, B.gpm), rt(B, B.rev ? B.pers / B.rev : null)].concat(live ? [fmt(A.rev), fmt(A.pbt), sgn(A.pbt - totals(budget(r.depts, periodMonths().filter(m => m <= closed2027()))).pbt)] : [])
       : [fmt(A.rev), fmt(A.cogs), fmt(A.opx), `<span class="${A.pbt < 0 ? "neg" : ""}">${fmt(A.pbt)}</span>`, rt(A, A.gpm), rt(A, A.rev ? A.pers / A.rev : null), rt(A, A.npm), pct(all.rev ? A.rev / all.rev : null)];
     return `<tr class="${r.grp ? "tot" : ""}"><td class="l">${esc(r.n)}${r.depts && r.grp ? `<br><span class="muted small">${r.depts.join("、")}</span>` : ""}</td>${v.map(x => `<td>${x}</td>`).join("")}</tr>`;
   };
   return `<div class="card"><h3>部門與群組比較｜${periodLabel()}</h3>
-  <p class="hint">群組定義可在「資料管理」調整。目前：${Object.keys(GROUPS).map(g => g + "＝" + GROUPS[g].join("＋")).join("；")}。營運處＝預算系統的營運中心（${OPS_SUB.join("、")}）。</p>
+  <p class="hint">群組定義可在「資料管理」調整。目前：${Object.keys(GROUPS).map(g => g + "＝" + GROUPS[g].join("＋")).join("；")}。營運處＝${OPS_SUB.join("、")}五處合計（會計帳上就是「營運處」，所以不另列群組小計）。${is27 && !live ? "匯入 2027 實際數字後，會加上實際與差異欄。" : ""}</p>
   <div class="tablewrap"><table><tr><th class="l">單位</th>${cols.map(c => `<th>${c}</th>`).join("")}</tr>${rows.map(tr).join("")}</table></div></div>
   <div class="grid two" style="margin-top:14px">
     <div class="card"><h3>各處稅前淨利</h3><p class="hint">${is27 ? "預算 vs 實際" : periodLabel()}｜單位：萬元</p><div class="chartbox"><canvas id="c3"></canvas></div></div>
@@ -899,7 +915,9 @@ VIEWS.budget = () => {
   const alerts = cost.filter(r => r.st[1] !== "good" && r.st[1] !== "info" || r.st[0] === "預算外支出").sort((x, y) => (y.v - y.f) - (x.v - x.f));
   const chip = st => `<span class="st st-${st[1]}">${st[1] === "critical" ? "▲" : st[1] === "warning" ? "●" : st[1] === "good" ? "✓" : "·"} ${st[0]}</span>`;
   const meter = (used, tm) => used == null ? "" : `<div class="bmeter" title="已使用 ${pct(used)}，時間進度 ${pct(tm)}"><i style="width:${Math.min(100, used * 100).toFixed(1)}%" class="${used > 1 ? "over" : used > tm + 0.15 ? "fast" : ""}"></i><b style="left:${(tm * 100).toFixed(1)}%"></b></div>`;
-  const tbl = (list, isRev) => `<div class="tablewrap"><table class="bc-table"><tr><th class="l">代碼</th><th class="l">會計科目</th><th>全年預算</th><th>1-${m}月預算</th><th>1-${m}月實際</th><th>${isRev ? "全年尚差" : "剩餘可用預算"}</th><th class="l" style="min-width:150px">${isRev ? "達成（全年）" : "已使用（｜為時間進度）"}</th><th>年底預估</th><th class="l">狀態</th></tr>` +
+  const tbl = (list, isRev) => !c ? `<div class="tablewrap"><table class="bc-table"><tr><th class="l">代碼</th><th class="l">會計科目</th><th>全年預算</th><th>每月平均</th><th>1-${m}月預算</th><th class="l" style="min-width:150px">占${isRev ? "營收目標" : "成本費用預算"}</th></tr>` +
+    list.map(r => { const tot = sum(list, "f"); return `<tr title="${esc(r.a.desc + (COA_TIPS[r.a.code] ? "｜" + COA_TIPS[r.a.code] : ""))}"><td class="code">${r.a.code}</td><td class="l">${r.a.name}</td><td>${fmt(r.f)}</td><td>${fmt(r.f / 12)}</td><td>${fmt(r.y)}</td><td class="l"><div class="meter"><i style="width:${tot ? Math.min(100, r.f / tot * 100).toFixed(1) : 0}%;background:var(--s2)"></i></div><span class="small muted">${pct(ratio(r.f, tot))}</span></td></tr>`; }).join("") +
+    `<tr class="tot"><td></td><td class="l">合計</td><td>${fmt(sum(list, "f"))}</td><td>${fmt(sum(list, "f") / 12)}</td><td>${fmt(sum(list, "y"))}</td><td class="l">100%</td></tr></table></div>` : `<div class="tablewrap"><table class="bc-table"><tr><th class="l">代碼</th><th class="l">會計科目</th><th>全年預算</th><th>1-${m}月預算</th><th>1-${m}月實際</th><th>${isRev ? "全年尚差" : "剩餘可用預算"}</th><th class="l" style="min-width:150px">${isRev ? "達成（全年）" : "已使用（｜為時間進度）"}</th><th>年底預估</th><th class="l">狀態</th></tr>` +
     list.map(r => `<tr title="${esc(r.a.desc + (COA_TIPS[r.a.code] ? "｜" + COA_TIPS[r.a.code] : ""))}"><td class="code">${r.a.code}</td><td class="l">${r.a.name}</td><td>${fmt(r.f)}</td><td>${fmt(r.y)}</td><td>${c ? fmt(r.v) : "—"}</td>
       <td class="${!isRev && r.rem < 0 ? "neg" : ""}">${fmt(r.rem)}</td><td class="l">${meter(r.used, time)}<span class="small muted">${r.used == null ? "—" : pct(r.used)}</span></td>
       <td class="${!isRev && r.f && r.run > r.f ? "neg" : ""}">${c ? fmt(r.run) : "—"}</td><td class="l">${c ? chip(r.st) : '<span class="muted small">待匯入</span>'}</td></tr>`).join("") +
@@ -913,11 +931,12 @@ VIEWS.budget = () => {
     ${isOpsAlloc(depts) ? `<div class="ins warning small" style="margin-top:10px"><b>營運處子處的實際數字為估算</b>會計目前只把費用記到「營運處」，此處依各子處該科目的預算比例分攤。請財務處在文中系統把管理、資訊、財務、投資、公關分開入帳，這裡就會改用真實數字。</div>` : ""}
   </div>
   <div class="grid kpis" style="margin-top:14px">
-    ${tile("全年成本＋費用預算", wan(cf), "1-" + m + " 月預算 " + wan(cy))}
-    ${tile("1-" + m + " 月實際支出", c ? wan(cv) : "—", c ? "已使用全年預算 " + pct(cf ? cv / cf : null) + "（時間進度 " + pct(time, 0) + "）" : "待匯入")}
-    ${tile("剩餘可用預算", wan(cf - cv), c ? "平均每月可用 " + wan(m < 12 ? (cf - cv) / (12 - m) : 0) : "尚未扣除實際支出", c && cf - cv < 0 ? "neg" : "")}
-    ${tile("營收目標達成", c && ry ? pct(rv / ry) : "—", rf ? "全年目標 " + wan(rf) + "｜尚差 " + wan(rf - rv) : "此範圍沒有營收預算")}
-    ${tile("需注意的科目", c ? alerts.length + " 個" : "—", c ? "超支、使用偏快或預算外支出" : "匯入實際數字後判斷", c && alerts.length ? "neg" : "")}
+    ${tile("全年成本＋費用預算", wan(cf), "每月平均 " + wan(cf / 12) + "｜1-" + m + " 月 " + wan(cy))}
+    ${c ? tile("1-" + m + " 月實際支出", wan(cv), "已使用全年預算 " + pct(ratio(cv, cf)) + "（時間進度 " + pct(time, 0) + "）") : ""}
+    ${c ? tile("剩餘可用預算", wan(cf - cv), m < 12 ? "之後每月平均可用 " + wan((cf - cv) / (12 - m)) : "已到年底", cf - cv < 0 ? "neg" : "") : ""}
+    ${rf ? tile(c ? "營收目標達成" : "全年營收目標", c && ry ? pct(rv / ry) : wan(rf), c ? "全年目標 " + wan(rf) + "｜尚差 " + wan(rf - rv) : "每月平均 " + wan(rf / 12)) : ""}
+    ${rf && !c ? tile("預算稅前淨利", wan(rf - cf), "營收目標－成本費用預算（不含營業外）") : ""}
+    ${c ? tile("需注意的科目", alerts.length + " 個", "超支、使用偏快或預算外支出", alerts.length ? "neg" : "") : ""}
   </div>
   <div class="grid two" style="margin-top:14px">
     <div class="card"><h3>累計支出：預算 vs 實際</h3><p class="hint">成本＋費用，1 月起逐月累計｜單位：萬元</p><div class="chartbox"><canvas id="bc1"></canvas></div></div>
@@ -925,8 +944,8 @@ VIEWS.budget = () => {
       ${!c ? '<p class="muted small">匯入實際數字後，這裡會列出超支、使用偏快與預算外支出的科目，並附控管建議。</p>' : alerts.length ? alerts.slice(0, 8).map(r => `<div class="ins ${r.st[1]}"><b>${r.a.code} ${r.a.name}｜${r.st[0]}</b><span class="small">全年預算 ${fmt(r.f)}，1-${m} 月已用 ${fmt(r.v)}（${r.f ? pct(r.v / r.f) : "無預算"}），${r.rem < 0 ? "已超出 " + fmt(-r.rem) : "剩 " + fmt(r.rem)}；照目前速度年底約 ${fmt(r.run)}。<br>建議：${BC_ADVICE[r.a.sec === "cogs" ? "營業成本" : r.a.nature] || ""}</span></div>`).join("") : '<div class="ins good"><b>✓ 目前沒有超支或使用偏快的科目</b></div>'}
     </div>
   </div>
-  <div class="card" style="margin-top:14px"><h3>成本與費用：各會計科目剩餘預算</h3><p class="hint">滑鼠停在列上可看科目用途與提醒。年底預估＝1-${m} 月實際 ÷ ${m} × 12。</p>${tbl(cost, false)}</div>
-  ${rev.length ? `<div class="card" style="margin-top:14px"><h3>營業收入：目標達成</h3><p class="hint">收入欄的「全年尚差」＝全年目標－已實現。</p>${tbl(rev, true)}</div>` : ""}`;
+  <div class="card" style="margin-top:14px"><h3>成本與費用：各會計科目剩餘預算</h3><p class="hint">${c ? `滑鼠停在列上可看科目用途與提醒。年底預估＝1-${m} 月實際 ÷ ${m} × 12。` : "目前只有預算；匯入 2027 實際數字後，會加上實際累計、剩餘可用預算、使用率、年底預估與狀態欄。"}</p>${tbl(cost, false)}</div>
+  ${rev.length ? `<div class="card" style="margin-top:14px"><h3>營業收入：${c ? "目標達成" : "全年目標"}</h3><p class="hint">${c ? "收入欄的「全年尚差」＝全年目標－已實現。" : "各收入科目的全年目標。"}</p>${tbl(rev, true)}</div>` : ""}`;
 };
 AFTER.budget = () => {
   const s = document.getElementById("bcM"); if (s) s.onchange = () => { S.bcM = +s.value; render(); };
@@ -954,15 +973,16 @@ VIEWS.report = () => {
   }
   if (r === "cost") {
     const src = S.year === 2027 ? budget(depts, months) : A, TT = totals(src);
-    body = `<p class="hint">${S.year === 2027 ? "2027 預算" : "2026 實績"}｜營業費用依性質分類，並列出前 10 大費用科目</p><div class="grid two"><div><table><tr><th class="l">性質</th><th>金額</th><th>占費用</th><th>占營收</th></tr>` +
-      NATURES.map(n => `<tr><td class="l">${n}</td><td>${fmt(TT["n_" + n])}</td><td>${pct(TT.opx ? TT["n_" + n] / TT.opx : null)}</td><td>${pct(TT.rev ? TT["n_" + n] / TT.rev : null)}</td></tr>`).join("") +
-      `<tr class="tot"><td class="l">營業費用合計</td><td>${fmt(TT.opx)}</td><td>100%</td><td>${pct(TT.rev ? TT.opx / TT.rev : null)}</td></tr></table></div><div><table><tr><th class="l">前 10 大費用科目</th><th>金額</th><th>占費用</th></tr>` +
+    const noRev = isCC(TT) || ratio(TT.opx, TT.rev) == null;   // 營收太小（或成本中心）時不列「占營收」
+    body = `<p class="hint">${S.year === 2027 ? "2027 預算" : "2026 實績"}｜營業費用依性質分類，並列出前 10 大費用科目</p><div class="grid two"><div><table><tr><th class="l">性質</th><th>金額</th><th>占費用</th>${noRev ? "" : "<th>占營收</th>"}</tr>` +
+      NATURES.map(n => `<tr><td class="l">${n}</td><td>${fmt(TT["n_" + n])}</td><td>${pct(ratio(TT["n_" + n], TT.opx))}</td>${noRev ? "" : `<td>${pct(ratio(TT["n_" + n], TT.rev))}</td>`}</tr>`).join("") +
+      `<tr class="tot"><td class="l">營業費用合計</td><td>${fmt(TT.opx)}</td><td>100%</td>${noRev ? "" : `<td>${pct(ratio(TT.opx, TT.rev))}</td>`}</tr></table></div><div><table><tr><th class="l">前 10 大費用科目</th><th>金額</th><th>占費用</th></tr>` +
       COA.filter(a => a.sec === "opx" && src[a.code]).sort((a, b) => src[b.code] - src[a.code]).slice(0, 10).map(a => `<tr><td class="l">${a.code} ${a.name}</td><td>${fmt(src[a.code])}</td><td>${pct(TT.opx ? src[a.code] / TT.opx : null)}</td></tr>`).join("") + `</table></div></div>`;
   }
   if (r === "trend") {
-    const cols = columns(), t = cols.map(x => totals(actual(depts, x.m)));
-    body = `<p class="hint">實際數字的逐期變化（2027 為已匯入月份）。環比＝與前一期比較。</p><div class="tablewrap"><table><tr><th class="l">期間</th><th>營收</th><th>環比</th><th>毛利率</th><th>營業費用</th><th>人事費率</th><th>稅前淨利</th></tr>` +
-      cols.map((x, i) => { const a = t[i], p = t[i - 1]; if (!(a.rev || a.opx)) return ""; return `<tr><td class="l">${x.label}</td><td>${fmt(a.rev)}</td><td>${p && p.rev && x.m.length === cols[i - 1].m.length ? pct(a.rev / p.rev - 1) : "—"}</td><td>${pct(a.gpm)}</td><td>${fmt(a.opx)}</td><td>${pct(a.rev ? a.pers / a.rev : null)}</td><td class="${a.pbt < 0 ? "neg" : ""}">${fmt(a.pbt)}</td></tr>`; }).join("") + `</table></div>` +
+    const cols = columns(), t = cols.map(x => totals(actual(depts, x.m))), T12 = totals(actual(depts, M12)), cc = isCC(T12) || T12.rev / 12 < MINBASE, show2 = !cc || T12.opx / 12 >= MINBASE;
+    body = `<p class="hint">實際數字的逐期變化（2027 為已匯入月份）。環比＝與前一期比較；營收不到 5 萬的月份不計比率${cc ? "；此範圍營收很少（成本中心或每月營收不到 5 萬），只看費用與費用環比" : ""}。</p><div class="tablewrap"><table><tr><th class="l">期間</th>${cc ? "" : "<th>營收</th><th>營收環比</th><th>毛利率</th>"}<th>營業費用</th>${show2 ? `<th>${cc ? "費用環比" : "人事費率"}</th>` : ""}<th>稅前淨利</th></tr>` +
+      cols.map((x, i) => { const a = t[i], p = t[i - 1]; if (!(a.rev || a.opx)) return ""; return `<tr><td class="l">${x.label}</td>${cc ? "" : `<td>${fmt(a.rev)}</td><td>${p ? pct(ratio(a.rev - p.rev, p.rev)) : "—"}</td><td>${pct(ratio(a.gp, a.rev))}</td>`}<td>${fmt(a.opx)}</td>${show2 ? `<td>${cc ? (p ? pct(ratio(a.opx - p.opx, p.opx)) : "—") : pct(ratio(a.pers, a.rev))}</td>` : ""}<td class="${a.pbt < 0 ? "neg" : ""}">${fmt(a.pbt)}</td></tr>`; }).join("") + `</table></div>` +
       `<h3 style="margin-top:16px">異常偵測</h3>` + (anomalyScan(depts).map(x => `<div class="ins warning"><b>${x.code} ${x.name}｜${x.col}</b><span class="small">${fmt(x.v)}，為平均 ${fmt(x.mean)} 的 ${(x.v / x.mean).toFixed(1)} 倍</span></div>`).join("") || `<p class="muted">沒有超過「平均＋2 個標準差」的費用波動。</p>`);
   }
   if (r === "variance") {
@@ -986,7 +1006,7 @@ VIEWS.report = () => {
       const A7 = actual(depts, M, 2027), B7 = budget(depts, M), A7c = actual(depts, MC, 2027), A6 = (no26 || !MC.length) ? {} : actual(d26, MC, 2026);
       const T7 = totals(A7), T7c = totals(A7c), T6 = totals(A6), TB = totals(B7);
       const mlab = MC.length ? (MC[0] === MC[MC.length - 1] ? MC[0] + " 月" : MC[0] + "-" + MC[MC.length - 1] + " 月") : "無";
-      const g = (a, b) => b ? pct(a / b - 1) : "—";
+      const g = (a, b) => Math.abs(b) < MINBASE ? (b ? "基期過小" : (a ? "新增" : "—")) : (ratio(a - b, b) == null ? (a > b ? "大幅增加" : "大幅減少") : pct(ratio(a - b, b)));
       const tips = [];
       if (!no26 && T6.rev) {
         const rg = T7c.rev / T6.rev - 1, cg = (T7c.cogs + T7c.opx) / ((T6.cogs + T6.opx) || 1) - 1;
@@ -1000,23 +1020,25 @@ VIEWS.report = () => {
       const ccost = TB.cogs + TB.opx, acost = T7.cogs + T7.opx;
       if (ccost) tips.push([acost <= ccost ? "good" : "warning", `成本費用使用 ${pct(acost / ccost)}（對 1-${c} 月預算）`, acost <= ccost ? "支出在預算內。" : "支出超前預算，請到「預算控管」看是哪些科目。"]);
       const rows = COA.filter(a => A7[a.code] || A6[a.code] || B7[a.code]);
-      body = `<p class="hint">期間：1-${c} 月（已匯入）｜${no26 ? "此範圍 2026 沒有分處資料（會計當時只記到營運處），只比對預算。" : "2026 同期取同樣的月份。"}${depts && !no26 ? `「2026 同期」與「較同期」只比 ${mlab}（2026 年 1-2 月尚未分部門）。` : ""}</p>` +
+      body = `<p class="hint">期間：1-${c} 月（已匯入）｜${no26 ? "此處 2026 年的會計帳併在營運處，沒有自己的實績，所以只比對 2027 實際與預算。" : "2026 同期取同樣的月份。"}${depts && !no26 ? `「2026 同期」與「較同期」只比 ${mlab}（2026 年 1-2 月尚未分部門）。` : ""}</p>` +
         insHtml(tips.map(t => ({ level: t[0], title: t[1], body: t[2] }))) +
-        `<div class="tablewrap" style="margin-top:10px"><table><tr><th class="l">代碼</th><th class="l">科目</th><th>2026 同期${depts && !no26 ? "（" + mlab + "）" : ""}</th><th>2027 同期${depts && !no26 ? "（" + mlab + "）" : ""}</th><th>較同期</th><th>2027 實際（1-${c} 月）</th><th>2027 預算</th><th>較預算</th></tr>` +
-        ["rev", "cogs", "opx", "nin", "nex"].map(s => { const L = rows.filter(a => a.sec === s); if (!L.length) return ""; return `<tr class="sec"><td colspan="8">${SEC_NAME[s]}</td></tr>` +
-          L.map(a => { const x6 = A6[a.code] || 0, x7 = A7[a.code] || 0, b = B7[a.code] || 0, d = x7 - b; const x7c = A7c[a.code] || 0; return `<tr><td class="code">${a.code}</td><td class="l">${a.name}</td><td>${no26 ? "—" : fmt(x6)}</td><td>${no26 ? "—" : fmt(x7c)}</td><td>${no26 ? "—" : g(x7c, x6)}</td><td>${fmt(x7)}</td><td>${fmt(b)}</td><td class="${favorable(a.sec, d) ? "pos" : "neg"}">${sgn(d)}</td></tr>`; }).join(""); }).join("") +
-        [["營業收入淨額", "rev", "rev"], ["營業毛利", "gp", "res"], ["營業費用合計", "opx", "opx"], ["稅前淨利", "pbt", "res"]].map(([l, k, s]) => `<tr class="tot"><td></td><td class="l">${l}</td><td>${no26 ? "—" : fmt(T6[k])}</td><td>${no26 ? "—" : fmt(T7c[k])}</td><td>${no26 ? "—" : g(T7c[k], T6[k])}</td><td>${fmt(T7[k])}</td><td>${fmt(TB[k])}</td><td class="${favorable(s, T7[k] - TB[k]) ? "pos" : "neg"}">${sgn(T7[k] - TB[k])}</td></tr>`).join("") + `</table></div>`;
+        `<div class="tablewrap" style="margin-top:10px"><table><tr><th class="l">代碼</th><th class="l">科目</th>${no26 ? "" : `<th>2026 同期${depts ? "（" + mlab + "）" : ""}</th><th>2027 同期${depts ? "（" + mlab + "）" : ""}</th><th>較同期</th>`}<th>2027 實際（1-${c} 月）</th><th>2027 預算</th><th>較預算</th></tr>` +
+        ["rev", "cogs", "opx", "nin", "nex"].map(s => { const L = rows.filter(a => a.sec === s); if (!L.length) return ""; return `<tr class="sec"><td colspan="${no26 ? 5 : 8}">${SEC_NAME[s]}</td></tr>` +
+          L.map(a => { const x6 = A6[a.code] || 0, x7 = A7[a.code] || 0, b = B7[a.code] || 0, d = x7 - b; const x7c = A7c[a.code] || 0; return `<tr><td class="code">${a.code}</td><td class="l">${a.name}</td>${no26 ? "" : `<td>${fmt(x6)}</td><td>${fmt(x7c)}</td><td>${g(x7c, x6)}</td>`}<td>${fmt(x7)}</td><td>${fmt(b)}</td><td class="${favorable(a.sec, d) ? "pos" : "neg"}">${sgn(d)}</td></tr>`; }).join(""); }).join("") +
+        [["營業收入淨額", "rev", "rev"], ["營業毛利", "gp", "res"], ["營業費用合計", "opx", "opx"], ["稅前淨利", "pbt", "res"]].map(([l, k, s]) => `<tr class="tot"><td></td><td class="l">${l}</td>${no26 ? "" : `<td>${fmt(T6[k])}</td><td>${fmt(T7c[k])}</td><td>${g(T7c[k], T6[k])}</td>`}<td>${fmt(T7[k])}</td><td>${fmt(TB[k])}</td><td class="${favorable(s, T7[k] - TB[k]) ? "pos" : "neg"}">${sgn(T7[k] - TB[k])}</td></tr>`).join("") + `</table></div>`;
     }
   }
   if (r === "yoy") {
-    const a26 = actual(depts, M12, 2026), b27 = budget(depts, M12), n26 = depts ? 8 : 10;
-    body = `<p class="hint">2026 年化＝2026 實績 ÷ ${n26} 個月 × 12（${depts ? "部門別只有 3-10 月" : "公司別 1-10 月"}）。2027 為 ${S.scen} 預算全年。</p><div class="tablewrap"><table><tr><th class="l">代碼</th><th class="l">科目</th><th>2026 實績</th><th>2026 年化</th><th>2027 預算</th><th>增減</th><th>增減率</th></tr>` +
-      ["rev", "cogs", "opx", "nin", "nex"].map(s => `<tr class="sec"><td colspan="7">${SEC_NAME[s]}</td></tr>` + COA.filter(a => a.sec === s && (a26[a.code] || b27[a.code])).map(a => { const x = a26[a.code] || 0, an = x / n26 * 12, b = b27[a.code] || 0; return `<tr><td class="code">${a.code}</td><td class="l">${a.name}</td><td>${fmt(x)}</td><td>${fmt(an)}</td><td>${fmt(b)}</td><td>${sgn(b - an)}</td><td>${an ? pct(b / an - 1) : "新增"}</td></tr>`; }).join("")).join("") +
+    const a26 = actual(depts, M12, 2026), b27 = budget(depts, M12), n26 = 10;
+    if (depts && !depts.some(d => ACC_DEPTS.indexOf(d) >= 0)) body = `<p class="muted">${esc(S.scope)} 在 2026 年的會計帳併在「營運處」，沒有自己的實績，無法做年度比較。請改選「群組：營運處」比較五處合計，或到「預算控管」看這一處的 2027 預算。</p>`;
+    else body = `<p class="hint">2026 年化＝2026 實績（1-10 月）÷ 10 × 12${depts ? "（部門別 1-2 月為分攤估算）" : ""}。2027 為 ${S.scen} 預算全年。</p><div class="tablewrap"><table><tr><th class="l">代碼</th><th class="l">科目</th><th>2026 實績</th><th>2026 年化</th><th>2027 預算</th><th>增減</th><th>增減率</th></tr>` +
+      ["rev", "cogs", "opx", "nin", "nex"].map(s => `<tr class="sec"><td colspan="7">${SEC_NAME[s]}</td></tr>` + COA.filter(a => a.sec === s && (a26[a.code] || b27[a.code])).map(a => { const x = a26[a.code] || 0, an = x / n26 * 12, b = b27[a.code] || 0; return `<tr><td class="code">${a.code}</td><td class="l">${a.name}</td><td>${fmt(x)}</td><td>${fmt(an)}</td><td>${fmt(b)}</td><td>${sgn(b - an)}</td><td>${Math.abs(an) >= MINBASE ? (pct(ratio(b - an, an)) === "—" ? (b > an ? "大幅增加" : "大幅減少") : pct(ratio(b - an, an))) : (an ? "基期過小" : (b ? "新增" : "—"))}</td></tr>`; }).join("")).join("") +
       (() => { const A1 = totals(a26), B1 = totals(b27); return [["營業收入淨額", "rev"], ["稅前淨利", "pbt"]].map(([l, k]) => `<tr class="tot"><td></td><td class="l">${l}</td><td>${fmt(A1[k])}</td><td>${fmt(A1[k] / n26 * 12)}</td><td>${fmt(B1[k])}</td><td>${sgn(B1[k] - A1[k] / n26 * 12)}</td><td></td></tr>`).join(""); })() + `</table></div>`;
   }
   if (r === "breakeven") {
     const src = S.year === 2027 ? totals(budget(depts, months)) : T;
-    body = `<p class="hint">以${S.year === 2027 ? "2027 預算" : "2026 實績"}（${periodLabel()}）為基準，假設營收、直接成本率與營業費用變動，試算稅前淨利。</p>
+    if (isCC(src)) body = `<p class="muted">此範圍是成本中心（幾乎沒有營收），損益兩平試算不適用。請改看「費用結構分析」，或選營收處、單一營收處、全公司。</p>`;
+    else body = `<p class="hint">以${S.year === 2027 ? "2027 預算" : "2026 實績"}（${periodLabel()}）為基準，假設營收、直接成本率與營業費用變動，試算稅前淨利。</p>
       <div class="row"><label>營收變動 %<input type="number" id="beR" value="0" step="1" style="width:90px"></label><label>毛利率變動（百分點）<input type="number" id="beG" value="0" step="0.5" style="width:90px"></label><label>營業費用變動 %<input type="number" id="beO" value="0" step="1" style="width:90px"></label></div>
       <div id="beOut" data-rev="${src.rev}" data-gpm="${src.gpm || 0}" data-opx="${src.opx}" data-non="${src.non}"></div>`;
   }
@@ -1135,7 +1157,7 @@ VIEWS.coa = () => {
             <div class="meter" title="占本處${g.base === "rev" ? "營收" : "成本＋費用"} ${pct(sh)}"><i style="width:${Math.min(100, sh * 100).toFixed(1)}%"></i></div>
             <div class="small muted">占本處${g.base === "rev" ? "營收" : "成本費用"} ${base26 ? pct(sh) : "—"}</div></div>
           <div class="acc-num"><div class="small muted">2027 預算（${S.scen}）</div><div class="acc-v">${b ? fmt(b) : "—"}</div>
-            <div class="small muted">${v && b && !no26 ? "較 2026 年化 " + pct(b / (v / 8 * 12) - 1) : (b && !v ? "2027 新增" : "")}</div></div>
+            <div class="small muted">${v && b && !no26 ? "較 2026 年化 " + pct(b / (v / 10 * 12) - 1) : (b && !v ? "2027 新增" : "")}</div></div>
           <div class="acc-items">${items.length ? `<div class="small muted">對應預算品項</div>` + items.map(x => `<span class="tag">${esc(x)}</span>`).join("") : '<span class="small muted">預算系統沒有對應品項</span>'}</div>
         </div>`;
       }).join("") + `</section>`;
