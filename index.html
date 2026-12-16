@@ -1242,6 +1242,15 @@ function monSel() {
   const all = MON_SEL.reduce((s, g) => s.concat(g[1]), []);
   return all.indexOf(S.monD) >= 0 ? S.monD : "短租處";
 }
+// 2026 年 1-11 月各處損益表出現過的科目（1-10 月取內建資料；11 月取 115-11 各部門損益表，只有營運處多了 7090）
+const USED26_EXTRA = { "營運處": ["7090"] };
+function used26(depts) {
+  const s = new Set();
+  (depts || []).forEach(d => { if (OPS_SUB.indexOf(d) >= 0) return;
+    Object.values(ACT2026.dept[d] || {}).forEach(hh => Object.keys(hh).forEach(c => { if (hh[c]) s.add(c); }));
+    (USED26_EXTRA[d] || []).forEach(c => s.add(c)); });
+  return s;
+}
 VIEWS.monthly = () => {
   const x = monSel(), depts = monDepts(x), y = S.year, is27 = y === 2027, c = closed2027();
   const isOps = MON_SEL[1][1].indexOf(x) >= 0;
@@ -1278,20 +1287,21 @@ VIEWS.monthly = () => {
   // 科目明細
   const AM = {}, BM = {}; months.forEach(m => { AM[m] = actual(depts, [m], y); if (is27) BM[m] = budget(depts, [m]); });
   const BF = is27 ? budget(depts, M12) : {};
+  const U = used26(depts);
   const secs = [{ t: "營業收入", f: a => a.sec === "rev" }, { t: "營業成本", f: a => a.sec === "cogs" }].concat(NATURES.map(n => ({ t: "營業費用｜" + n, f: a => a.sec === "opx" && a.nature === n }))).concat([{ t: "營業外收支", f: a => a.sec === "nin" || a.sec === "nex" }]);
   let det = "";
   secs.forEach(s => {
-    const L = COA.filter(a => s.f(a) && months.some(m => AM[m][a.code] || (is27 && BM[m][a.code])));
+    const L = COA.filter(a => s.f(a) && (U.has(a.code) || months.some(m => AM[m][a.code] || (is27 && BM[m][a.code]))));
     if (!L.length) return;
     det += `<tr class="sec"><td colspan="${months.length + 3 + (is27 && c ? 1 : 0)}">${s.t}</td></tr>` + L.map(a => {
       const tip = esc(a.desc + (COA_TIPS[a.code] ? "｜" + COA_TIPS[a.code] : ""));
-      if (!is27) return `<tr title="${tip}"><td class="code">${a.code}</td><td class="l">${a.name}</td>${months.map(m => `<td>${AM[m][a.code] ? fmt(AM[m][a.code]) : '<span class="muted">—</span>'}</td>`).join("")}<td><b>${fmt(months.reduce((t, m) => t + (AM[m][a.code] || 0), 0))}</b></td></tr>`;
+      if (!is27) return `<tr title="${tip}"><td class="code">${a.code}</td><td class="l">${a.name}${months.some(m => AM[m][a.code]) ? "" : ' <span class="tag">本期無金額</span>'}</td>${months.map(m => `<td>${AM[m][a.code] ? fmt(AM[m][a.code]) : '<span class="muted">—</span>'}</td>`).join("")}<td><b>${fmt(months.reduce((t, m) => t + (AM[m][a.code] || 0), 0))}</b></td></tr>`;
       const ya = cm.reduce((t, m) => t + (AM[m][a.code] || 0), 0);
-      return `<tr title="${tip}"><td class="code" rowspan="2">${a.code}</td><td class="l" rowspan="2">${a.name}</td>${months.map(m => `<td class="muted small">${BM[m][a.code] ? fmt(BM[m][a.code]) : "—"}</td>`).join("")}${c ? `<td class="muted small">${fmt(cm.reduce((t, m) => t + (BM[m][a.code] || 0), 0))}</td>` : ""}<td class="small">${fmt(BF[a.code] || 0)}</td></tr>
+      return `<tr title="${tip}"><td class="code" rowspan="2">${a.code}</td><td class="l" rowspan="2">${a.name}${U.has(a.code) && !BF[a.code] ? ' <span class="tag" title="2026 年 1-11 月損益表有這個科目，但 2027 沒有編預算">2026 有用、未編預算</span>' : ""}</td>${months.map(m => `<td class="muted small">${BM[m][a.code] ? fmt(BM[m][a.code]) : "—"}</td>`).join("")}${c ? `<td class="muted small">${fmt(cm.reduce((t, m) => t + (BM[m][a.code] || 0), 0))}</td>` : ""}<td class="small">${fmt(BF[a.code] || 0)}</td></tr>
         <tr title="${tip}">${months.map(m => m <= c ? `<td>${AM[m][a.code] ? fmt(AM[m][a.code]) : '<span class="muted">0</span>'}</td>` : '<td class="muted">—</td>').join("")}${c ? `<td><b>${fmt(ya)}</b></td>` : ""}<td class="small ${!BF[a.code] && ya ? "neg" : ""}">${BF[a.code] ? (a.sec === "rev" ? "達成 " : "已用 ") + pct(ya / BF[a.code]) : (ya ? "預算外" : "")}</td></tr>`;
     }).join("");
   });
-  const detTable = `<details class="card" style="margin-top:14px" open><summary><b>各會計科目逐月明細</b> <span class="small muted">${is27 ? "每個科目上列淺色為預算、下列為實際；最右欄是全年預算與已用／達成比例。" : "滑鼠停在列上可看科目說明。"}</span></summary>
+  const detTable = `<details class="card" style="margin-top:14px" open><summary><b>各會計科目逐月明細</b> <span class="small muted">${is27 ? "每個科目上列淺色為預算、下列為實際；最右欄是全年預算與已用／達成比例。" : "滑鼠停在列上可看科目說明。"}${OPS_SUB.indexOf(x) >= 0 ? "列出本處 2027 有編預算或有實際的科目（2026 年五處的帳都記在營運處，請看「營運處合計」）。" : "2026 年 1-11 月損益表出現過的科目全部列出，沒有金額的也保留。"}</span></summary>
     <div class="tablewrap" style="margin-top:8px"><table class="mon-table"><tr><th class="l">代碼</th><th class="l">會計科目</th>${months.map(m => `<th>${m}月${est(m)}</th>`).join("")}${is27 ? (c ? `<th>累計 ${c === 1 ? "" : "1-"}${c} 月</th>` : "") + "<th>全年預算／已用</th>" : "<th>合計</th>"}</tr>${det}</table></div></details>`;
   return head + (is27 ? `<div style="margin-top:14px">${monitorStrip(depts, x)}</div>` : "") +
     `<div class="grid two" style="margin-top:14px">
