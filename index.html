@@ -308,12 +308,13 @@ const S = Object.assign({ role: "ceo", year: 2026, scen: "110M", scope: "全公�
 let GROUPS = LS.get("groups", DEFAULT_GROUPS);
 let ACT2027 = LS.get("act2027", {});            // {dept: {code: [12]}}
 let BUD = LS.get("bud", null) || BUD2027;       // {scen: {budDept: {code: [12]}}}
+let ACT2026X = LS.get("act2026x", {});        // 上傳補齊的 2026 年 11-12 月 {月: {company: {科目}, dept: {處: {科目}}}}
 let CO2027 = LS.get("co2027", {});            // 2027 公司損益表 {月: {科目: 金額}}
 let BSD = LS.get("bs", {});                   // 資產負債表 {"YYYY-MM": {date, items, T, cash}}
 let NOTES = LS.get("notes", {});                // {"2027|Q1|短租處": {text, by, at, reply, replyBy}}
 
 /* ---- 線上共用資料（claude.ai 私人頁面：db＋user）；本機開啟時退回瀏覽器儲存 ---- */
-const DOCS = { act2027: "shared/act2027", bud: "shared/bud", groups: "shared/groups", roles: "shared/roles", co2027: "shared/co2027", bs: "shared/bs" };
+const DOCS = { act2027: "shared/act2027", bud: "shared/bud", groups: "shared/groups", roles: "shared/roles", co2027: "shared/co2027", bs: "shared/bs", act2026x: "shared/act2026x" };
 const DEPT_KEY = { "短租處": "str", "房管處": "prm", "業務處": "biz", "工程處": "eng", "營運處": "ops", "管理處": "adm", "資訊處": "it", "財務處": "fin", "投資處": "inv", "公關處": "pr" };
 let DB = null, USR = null, ME = null, ADMIN = false, ONLINE = false, ROLEMAP = {}, SYNC = "", pendingRender = false;
 function flash(msg) { toast.textContent = msg; toast.hidden = false; clearTimeout(flash.t); flash.t = setTimeout(() => { toast.hidden = true; }, 6000); }
@@ -352,6 +353,7 @@ async function initOnline() {
   const fail = e => { clearTimeout(timer); SYNC = "共用資料讀取中斷（" + (e.code || "") + "），請重新開啟頁面。"; softRender(); };
   db.doc(DOCS.act2027).onSnapshot(s => { ACT2027 = (s.exists && s.data().v) || {}; ok(); softRender(); }, fail);
   db.doc(DOCS.bud).onSnapshot(s => { BUD = (s.exists && s.data().v) || BUD2027; softRender(); }, fail);
+  db.doc(DOCS.act2026x).onSnapshot(s => { ACT2026X = (s.exists && s.data().v) || {}; applyAct2026X(); softRender(); }, fail);
   db.doc(DOCS.co2027).onSnapshot(s => { CO2027 = (s.exists && s.data().v) || {}; softRender(); }, fail);
   db.doc(DOCS.bs).onSnapshot(s => { BSD = (s.exists && s.data().v) || {}; softRender(); }, fail);
   db.doc(DOCS.groups).onSnapshot(s => { GROUPS = (s.exists && s.data().v) || DEFAULT_GROUPS; softRender(); }, fail);
@@ -411,6 +413,16 @@ function actual(depts, months, year) {
   }
   return o;
 }
+// 2026 年 11-12 月：由上傳的 PDF 報表補齊（內建資料只到 10 月）
+function applyAct2026X() {
+  [11, 12].forEach(m => { delete ACT2026.company[m]; Object.keys(ACT2026.dept).forEach(d => { delete ACT2026.dept[d][m]; }); });
+  Object.keys(ACT2026X).forEach(k => { const m = +k, X = ACT2026X[k] || {}; if (m < 11) return;
+    Object.keys(X.dept || {}).forEach(d => { ACT2026.dept[d] = ACT2026.dept[d] || {}; ACT2026.dept[d][m] = X.dept[d]; });
+    if (X.company) ACT2026.company[m] = X.company;
+    else if (X.dept) { const s = {}; Object.values(X.dept).forEach(hh => add(s, hh)); ACT2026.company[m] = s; } });
+  unallocShare.c = {}; if (typeof coaUsers === "function") coaUsers.c = {};
+}
+const N26 = () => Math.max(10, ...Object.keys(ACT2026X).map(Number).filter(m => m > 10 && ACT2026X[m] && (ACT2026X[m].company || ACT2026X[m].dept)));
 // 各處在某科目 3-10 月的占比（用來分攤 1-2 月未分部門）；該科目 3-10 月沒有任何處使用時，全數歸營運處
 function unallocShare(c) {
   const S0 = unallocShare.c || (unallocShare.c = {});
@@ -441,7 +453,7 @@ function totals(h) {
 function columns() {
   const dept = !!scopeDepts();
   // 2026 只有 1-10 月的報表，11、12 月沒有資料就不列
-  return M12.filter(m => S.year !== 2026 || m <= 10).map(m => {
+  return M12.filter(m => S.year !== 2026 || m <= N26()).map(m => {
     if (S.year === 2026 && dept && ACT2026.estDept[m]) return { label: m + "月（估）", m: [m], note: "部門損益表只有 7-9 月季合計，單月依公司月報同科目比例分攤（估算）" };
     if (S.year === 2026 && dept && m <= 2) return { label: m + "月（估）", m: [m], note: "1-2 月公司尚未分部門，依各處 3-10 月同科目占比分攤（估算）" };
     if (S.year === 2026 && m === 10) return { label: "10月", m: [m], note: "由 1-10 月累計報表推算，含前期調整" };
@@ -534,7 +546,7 @@ function render() {
   fScope.disabled = fScope.disabled || isLimited();
   const c = closed2027();
   subline.textContent = (SYNC ? SYNC + "　" : "") + (S.year === 2026
-    ? "資料來源：財務處 115 年 1-10 月綜合損益表（公司別、部門別）"
+    ? "資料來源：財務處 115 年 1-" + N26() + " 月綜合損益表（公司別、部門別）" + (N26() > 10 ? "，11 月起為上傳的 PDF 報表" : "")
     : "預算：營運預算系統 FY2027 " + S.scen + "；實際：" + (c ? "已匯入至 " + c + " 月" : "尚未匯入（請至「資料管理」匯入會計月報）"));
   coaUsers.c = {};
   main.classList.toggle("wide", S.tab === "pl" || S.tab === "budedit" || S.tab === "monthly");
@@ -634,7 +646,7 @@ function insights() {
     }
     // 預算合理性：與 2026 年化實績比較
     const a26 = totals(actual(depts, M12, 2026));
-    const n26 = 10;   // 2026 有 1-10 月（部門別 1-2 月為分攤估算）
+    const n26 = N26();   // 2026 有 1-10 月（部門別 1-2 月為分攤估算）
     const ann = a26.rev / n26 * 12, b27 = totals(budget(depts, M12));
     if (ann && b27.rev && !isCost) {
       const g = b27.rev / ann - 1;
@@ -1038,13 +1050,13 @@ VIEWS.budedit = () => {
   const showAll = !!S.beAll, onlyBud = !!S.beOnlyBud;
   const dirty = !!(BE_DRAFT && BE_DRAFT.scen === scen && BE_DRAFT.dept === d);
   const isSub = acc !== d;
-  const lab26 = isSub ? "2026 營運處合計<br><span class='small'>（參考，未分到子處）</span>" : "2026 實績<br><span class='small'>1-10 月</span>";
+  const lab26 = isSub ? "2026 營運處合計<br><span class='small'>（參考，未分到子處）</span>" : "2026 實績<br><span class='small'>1-" + N26() + " 月</span>";
   let body = "";
   beSecs().forEach(s => {
     const L = COA.filter(a => s.f(a) && (showAll || inBud(a.code) || (!onlyBud && used26(a.code))));
     if (!L.length) return;
     body += `<tr class="sec"><td colspan="18">${s.t}</td></tr>` + L.map(a => {
-      const m = rows[a.code] || Array(12).fill(0), tot = m.reduce((x, y) => x + (+y || 0), 0), x = a26[a.code] || 0, an = x / 10 * 12;
+      const m = rows[a.code] || Array(12).fill(0), tot = m.reduce((x, y) => x + (+y || 0), 0), x = a26[a.code] || 0, an = x / N26() * 12;
       const tag = used26(a.code) ? (inBud(a.code) ? "" : '<span class="tag" title="2026 有入帳，但 2027 還沒有編預算">2026 有用、未編預算</span>') : (inBud(a.code) ? '<span class="tag" title="2026 沒有入帳，2027 新編">2027 新增</span>' : "");
       return `<tr data-code="${a.code}" data-sec="${a.sec}"><td class="code">${a.code}</td>
         <td class="l be-name"><b>${a.name}</b> ${tag}<div class="small muted">${esc(a.desc)}</div>${COA_TIPS[a.code] ? `<div class="small" style="color:var(--text-2)">提醒｜${esc(COA_TIPS[a.code])}</div>` : ""}</td>
@@ -1070,7 +1082,7 @@ VIEWS.budedit = () => {
     </div>
   </div>
   ${beRevCard(d, scen)}
-  <div class="card" style="margin-top:14px"><div class="tablewrap be-wrap"><table class="be-table"><tr><th class="l">代碼</th><th class="l">會計科目與說明</th><th>${lab26}</th><th>2026 年化<br><span class="small">÷10×12</span></th>${M12.map(m => `<th>${m}月</th>`).join("")}<th>2027 全年</th><th>較 2026 年化</th></tr>${body}</table></div>
+  <div class="card" style="margin-top:14px"><div class="tablewrap be-wrap"><table class="be-table"><tr><th class="l">代碼</th><th class="l">會計科目與說明</th><th>${lab26}</th><th>2026 年化<br><span class="small">÷${N26()}×12</span></th>${M12.map(m => `<th>${m}月</th>`).join("")}<th>2027 全年</th><th>較 2026 年化</th></tr>${body}</table></div>
   <p class="small muted" style="margin:8px 0 0">收入、成本、費用都填正數；4120 銷貨折讓填負數。這裡改的是「處 × 會計科目 × 月份」的金額；預算系統 HTML 裡的品項明細不會跟著改，若之後再從預算系統匯出 CSV 匯入，會覆蓋這裡的修改。</p></div>`;
 };
 function beGrowth(tot, an) { if (Math.abs(an) < MINBASE) return tot && !an ? '<span class="small muted">新增</span>' : ""; const r = ratio(tot - an, an); return r == null ? `<span class="small">${tot > an ? "大幅增加" : "大幅減少"}</span>` : `<span class="small ${r > 0.2 ? "neg" : ""}">${r >= 0 ? "+" : ""}${pct(r)}</span>`; }
@@ -1086,7 +1098,7 @@ function beRecalc() {
     if (tr.dataset.code) { const m = get(tr), s = tr.dataset.sec; cur.push(m);
       m.forEach((v, i) => { if (s === "rev") { sums.rev[i] += v; sums.pbt[i] += v; } else if (s === "nin") sums.pbt[i] += v; else { if (s !== "nex") sums.cost[i] += v; sums.pbt[i] -= v; } });
       const y = tr.querySelector("[data-y]"), t = m.reduce((a, b) => a + b, 0); if (y && document.activeElement !== y) y.value = t ? Math.round(t) : "";
-      const code = tr.dataset.code, x = (tr.children[2].textContent || "").replace(/,/g, ""); tr.querySelector(".be-g").innerHTML = beGrowth(t, isNaN(+x) ? 0 : +x / 10 * 12);
+      const code = tr.dataset.code, x = (tr.children[2].textContent || "").replace(/,/g, ""); tr.querySelector(".be-g").innerHTML = beGrowth(t, isNaN(+x) ? 0 : +x / N26() * 12);
     } else if (tr.dataset.sub) { const s = Array(12).fill(0); cur.forEach(m => m.forEach((v, i) => { s[i] += v; })); cur = []; subs.push([tr, s]); }
   });
   const put = (tr, s) => { tr.querySelectorAll("[data-sm]").forEach(td => { const k = td.dataset.sm; td.textContent = fmt(k === "y" ? s.reduce((a, b) => a + b, 0) : s[+k]); }); };
@@ -1144,11 +1156,11 @@ function beRevCard(d, scen) {
   const G = BE_GROUPS[0][1]; if (G.indexOf(d) < 0) return "";
   const revOf = h => M12.map((m, i) => COA.filter(a => a.sec === "rev").reduce((s, a) => s + (((h[a.code] || [])[i]) || 0), 0));
   const rowsOf = x => x === d ? beRows(scen, x) : beBase(scen, x);
-  const R = G.map(x => ({ x, v: revOf(rowsOf(x)), a: M12.map(m => m <= 10 ? totals(actual([x], [m], 2026)).rev : null) }));
-  const tot = M12.map((m, i) => R.reduce((s, r) => s + r.v[i], 0)), tot26 = M12.map((m, i) => m <= 10 ? R.reduce((s, r) => s + r.a[i], 0) : null);
+  const R = G.map(x => ({ x, v: revOf(rowsOf(x)), a: M12.map(m => m <= N26() ? totals(actual([x], [m], 2026)).rev : null) }));
+  const tot = M12.map((m, i) => R.reduce((s, r) => s + r.v[i], 0)), tot26 = M12.map((m, i) => m <= N26() ? R.reduce((s, r) => s + r.a[i], 0) : null);
   const sum = a => a.reduce((s, v) => s + (v || 0), 0);
   return `<div class="card" style="margin-top:14px"><h3>營收處營業額目標｜2027 年 1-12 月（${scen}）</h3><p class="hint">營業收入科目的月目標加總；淺色列為 2026 同月份實績（1-2 月為分攤估算，11-12 月尚無報表）。修改下方 ${esc(d)} 的收入科目時，這張表會即時更新。</p>
-    <div class="tablewrap"><table class="be-rev"><tr><th class="l">處</th>${M12.map(m => `<th>${m}月</th>`).join("")}<th>全年目標</th><th>2026 實績<br><span class="small">1-10 月</span></th></tr>` +
+    <div class="tablewrap"><table class="be-rev"><tr><th class="l">處</th>${M12.map(m => `<th>${m}月</th>`).join("")}<th>全年目標</th><th>2026 實績<br><span class="small">1-${N26()} 月</span></th></tr>` +
     R.map(r => `<tr ${r.x === d ? 'data-revd="1" style="font-weight:600"' : ""}><td class="l">${r.x}</td>${r.v.map((v, i) => `<td data-rm="${i}">${fmt(v)}</td>`).join("")}<td data-rm="y">${fmt(sum(r.v))}</td><td class="muted">${fmt(sum(r.a))}</td></tr>`).join("") +
     `<tr class="tot" data-revt="1"><td class="l">營收處合計</td>${tot.map((v, i) => `<td data-rm="${i}">${fmt(v)}</td>`).join("")}<td data-rm="y">${fmt(sum(tot))}</td><td>${fmt(sum(tot26))}</td></tr>
     <tr><td class="l muted">2026 同月實績</td>${tot26.map(v => `<td class="muted">${v == null ? "—" : fmt(v)}</td>`).join("")}<td></td><td></td></tr></table></div>
@@ -1169,7 +1181,7 @@ function beRevSync(revSums) {
 function beRevChart() {
   const tt = main.querySelector(".be-rev tr[data-revt]"); if (!tt) return;
   const tgt = M12.map((m, i) => +tt.querySelector(`[data-rm="${i}"]`).textContent.replace(/,/g, "") || 0);
-  const a26 = M12.map(m => m <= 10 ? BE_GROUPS[0][1].reduce((s, x) => s + totals(actual([x], [m], 2026)).rev, 0) : null);
+  const a26 = M12.map(m => m <= N26() ? BE_GROUPS[0][1].reduce((s, x) => s + totals(actual([x], [m], 2026)).rev, 0) : null);
   const o = { scales: { x: { ticks: { color: css("--text-2") }, grid: { display: false } }, y: { ticks: { color: css("--text-2"), callback: v => v + "萬" }, grid: { color: css("--line") } } },
     plugins: { legend: { position: "top", align: "start", labels: { color: css("--text-2"), boxWidth: 12, boxHeight: 12, usePointStyle: true } }, tooltip: { callbacks: { label: c => " " + c.dataset.label + "：" + (c.parsed.y == null ? "—" : c.parsed.y.toLocaleString("en-US", { maximumFractionDigits: 1 }) + " 萬") } } } };
   mount("beRevC", chartBase("bar", { labels: M12.map(m => m + "月"), datasets: [bar("2027 營收目標（營收處合計）", tgt.map(v => v / 10000), css("--s1")), lineDs("2026 同月實績", a26.map(v => v == null ? null : v / 10000), css("--s2"))] }, o));
@@ -1211,7 +1223,7 @@ VIEWS.monthly = () => {
   const head = `<div class="card"><h3 style="margin:0">各處月報｜${esc(x)}｜${is27 ? "2027 預算 vs 實際（情境 " + S.scen + "）" : "2026 實績"}</h3>
     <p class="hint" style="margin:4px 0 0">${isOps ? "營運處各處是成本中心：逐月列出成本與費用的組成（人事、場地、行銷、營運雜支、專業服務、其他）。" : "營收處各處：逐月列出營業收入、營業成本、營業毛利、營業費用與稅前淨利。"}${is27 ? "每個項目分「預算／目標」「實際」「達成率或使用率」三列；累計欄是已上傳實際的月份。" : "2026 年沒有編預算，只列實際；要看預算對照請把上方「年度」切到 2027。"}</p>${chips}</div>`;
   if (!is27 && OPS_SUB.indexOf(x) >= 0) return head + `<div class="card" style="margin-top:14px"><p class="muted">${esc(x)}在 2026 年的會計帳都記在「營運處」，沒有分開。請選「營運處合計」看 2026 實際，或把上方「年度」切到 2027 看本處預算與實際。</p></div>`;
-  const months = M12.filter(m => is27 || m <= 10), cm = M12.filter(m => m <= c);
+  const months = M12.filter(m => is27 || m <= N26()), cm = M12.filter(m => m <= c);
   const TA = {}, TB = {}; months.forEach(m => { TA[m] = totals(actual(depts, [m], y)); if (is27) TB[m] = totals(budget(depts, [m])); });
   const get = (T, k) => k === "cost" ? T.cogs + T.opx : T[k];
   const sumT = (list, k, B) => list.reduce((s, m) => s + get(B ? TB[m] : TA[m], k), 0);
@@ -1224,7 +1236,7 @@ VIEWS.monthly = () => {
   const rateK = k => k !== "gp" && k !== "pbt";
   const rcls = (k, r) => r == null ? "" : isRevK(k) ? (r >= 1 ? "pos" : r < 0.9 ? "neg" : "") : (r > 1 ? "neg" : "");
   const rate = (a, b) => (!b ? (a ? "預算外" : "—") : pct(a / b));
-  const colsH = months.map(m => `<th>${m}月${est(m)}</th>`).join("") + (is27 ? (c ? `<th>累計<br><span class="small">${c === 1 ? "" : "1-"}${c} 月</span></th>` : "") + `<th>全年預算</th>` : `<th>合計<br><span class="small">1-10 月</span></th>`);
+  const colsH = months.map(m => `<th>${m}月${est(m)}</th>`).join("") + (is27 ? (c ? `<th>累計<br><span class="small">${c === 1 ? "" : "1-"}${c} 月</span></th>` : "") + `<th>全年預算</th>` : `<th>合計<br><span class="small">1-${N26()} 月</span></th>`);
   let rows = "";
   live.forEach(([lab, k]) => {
     if (!is27) { rows += `<tr class="${k === "cost" || k === "pbt" ? "tot" : ""}"><td class="l"><b>${lab}</b></td>${months.map(m => { const v = get(TA[m], k); return `<td class="${v < 0 ? "neg" : ""}">${fmt(v)}</td>`; }).join("")}<td><b>${fmt(sumT(months, k))}</b></td></tr>`; return; }
@@ -1258,7 +1270,7 @@ VIEWS.monthly = () => {
   return head + (is27 ? `<div style="margin-top:14px">${monitorStrip(depts, x)}</div>` : "") +
     `<div class="grid two" style="margin-top:14px">
       <div class="card"><h3>${isOps ? "每月成本費用組成" : "每月營收與成本費用"}</h3><p class="hint">${is27 ? (c ? "長條為實際（1-" + c + " 月）" + (isOps ? "" : "") + "，線為預算／目標" : "尚無實際，長條為預算") : "2026 實際"}｜單位：萬元</p><div class="chartbox"><canvas id="mc1"></canvas></div></div>
-      <div class="card"><h3>成本費用結構占比</h3><p class="hint">${is27 ? (c ? "1-" + c + " 月實際（外圈）vs 全年預算（內圈）" : "全年預算") : "2026 年 1-10 月實際"}</p><div class="chartbox"><canvas id="mc2"></canvas></div></div>
+      <div class="card"><h3>成本費用結構占比</h3><p class="hint">${is27 ? (c ? "1-" + c + " 月實際（外圈）vs 全年預算（內圈）" : "全年預算") : "2026 年 1-" + N26() + " 月實際"}</p><div class="chartbox"><canvas id="mc2"></canvas></div></div>
     </div>
     <div class="card" style="margin-top:14px"><h3>${isOps ? "成本費用逐月總表" : "營收、成本、費用逐月總表"}</h3><p class="hint">${!is27 && depts ? "1-2 月公司尚未分部門，依各處 3-10 月同科目占比分攤（估算）。" : ""}${is27 ? "使用率＝實際 ÷ 預算，超過 100% 標紅；達成率＝實際 ÷ 目標，未達 90% 標紅。最右欄「占全年」＝累計實際 ÷ 全年預算，也就是預算已用％／營收目標達成％。" : ""}</p>${sumTable}</div>` + detTable;
 };
@@ -1266,7 +1278,7 @@ AFTER.monthly = () => {
   main.querySelectorAll("[data-mond]").forEach(b => b.onclick = () => { S.monD = b.dataset.mond; render(); });
   const x = monSel(), depts = monDepts(x), y = S.year, is27 = y === 2027, c = closed2027(), isOps = MON_SEL[1][1].indexOf(x) >= 0;
   if (!is27 && OPS_SUB.indexOf(x) >= 0) return;
-  const months = M12.filter(m => is27 || m <= 10), L = months.map(m => m + "月");
+  const months = M12.filter(m => is27 || m <= N26()), L = months.map(m => m + "月");
   const A = months.map(m => totals(actual(depts, [m], y))), B = is27 ? months.map(m => totals(budget(depts, [m]))) : null;
   const w = v => v == null ? null : Math.round(v / 1000) / 10;
   const useA = !is27 || c;
@@ -1387,8 +1399,8 @@ async function handlePdfFiles(files) {
   try { await ensurePdfJs(); } catch (e) { box.innerHTML = `<div class="ins critical small"><b>無法載入 PDF 解析元件</b>${esc(e.message)}。請確認網路連線後再試。</div>`; return; }
   const res = [];
   for (const f of files) { try { res.push(parseReport(await pdfPages(await f.arrayBuffer()), f.name)); } catch (e) { res.push({ fname: f.name, type: "unknown", err: "讀不出內容：" + (e.message || e) }); } }
-  const next = JSON.parse(JSON.stringify(ACT2027)), nextCo = JSON.parse(JSON.stringify(CO2027)), nextBs = JSON.parse(JSON.stringify(BSD));
-  let nAct = 0, nCo = 0, nBs = 0; const html = [], deptSum = {}, coSum = {};
+  const next = JSON.parse(JSON.stringify(ACT2027)), nextCo = JSON.parse(JSON.stringify(CO2027)), nextBs = JSON.parse(JSON.stringify(BSD)), next26 = JSON.parse(JSON.stringify(ACT2026X));
+  let nAct = 0, nCo = 0, nBs = 0, n26 = 0; const html = [], deptSum = {}, coSum = {};
   res.forEach(r => {
     if (r.err) { html.push(`<div class="ins critical small"><b>${esc(r.fname)}</b>${esc(r.err)}</div>`); return; }
     if (r.type === "bs") {
@@ -1404,12 +1416,20 @@ async function handlePdfFiles(files) {
     if (!one) note = `<span class="neg">這是 ${r.m1}-${r.m2} 月累計報表，不匯入；請上傳單月報表。</span>`;
     else if (r.year === 2027) {
       us.forEach(u => { const x = r.units[u];
-        if (u === "公司") { nextCo[r.m1] = x.h; nCo++; coSum[r.m1] = x.T; return; }
+        if (u === "公司") { nextCo[r.m1] = x.h; nCo++; coSum[r.year + " 年 " + r.m1] = x.T; return; }
         const d = UNIT_ALIAS(u); if (!d) return;
         Object.keys(next[d] || {}).forEach(c => { next[d][c][r.m1 - 1] = 0; });
         next[d] = next[d] || {}; Object.keys(x.h).forEach(c => { next[d][c] = next[d][c] || Array(12).fill(0); next[d][c][r.m1 - 1] = x.h[c]; });
-        nAct++; const s = deptSum[r.m1] = deptSum[r.m1] || { rev: 0, cost: 0, pbt: 0 }; s.rev += x.T.rev; s.cost += x.T.cogs + x.T.opx; s.pbt += x.T.pbt; });
+        nAct++; const K = r.year + " 年 " + r.m1, s = deptSum[K] = deptSum[K] || { rev: 0, cost: 0, pbt: 0 }; s.rev += x.T.rev; s.cost += x.T.cogs + x.T.opx; s.pbt += x.T.pbt; });
       note = "確認後匯入 2027 年 " + r.m1 + " 月。";
+    } else if (r.year === 2026 && r.m1 >= 11) {
+      const X = next26[r.m1] = next26[r.m1] || {}, K = r.year + " 年 " + r.m1;
+      us.forEach(u => { const x = r.units[u];
+        if (u === "公司") { X.company = x.h; coSum[K] = x.T; n26++; return; }
+        let d = UNIT_ALIAS(u); if (!d) return; if (OPS_SUB.indexOf(d) >= 0) d = "營運處";   // 2026 年的五處都併在營運處
+        X.dept = X.dept || {}; const prev = (X._seen = X._seen || {})[d] ? X.dept[d] : {}; X._seen[d] = 1; const hh = Object.assign({}, prev); add(hh, x.h); X.dept[d] = hh; n26++;
+        const s = deptSum[K] = deptSum[K] || { rev: 0, cost: 0, pbt: 0 }; s.rev += x.T.rev; s.cost += x.T.cogs + x.T.opx; s.pbt += x.T.pbt; });
+      note = "確認後匯入 2026 年 " + r.m1 + " 月，補齊 2026 全年實績（同月份重傳會整批覆蓋）。";
     } else if (r.year === 2026) {
       const diffs = us.map(u => { const x = r.units[u], ref = u === "公司" ? (ACT2026.company[r.m1] || {}) : ((ACT2026.dept[UNIT_ALIAS(u)] || {})[r.m1] || {});
         const codes = new Set(Object.keys(ref).concat(Object.keys(x.h))); let mx = 0; codes.forEach(c => { mx = Math.max(mx, Math.abs((ref[c] || 0) - (x.h[c] || 0))); }); return u + (mx < 1 ? " ✓" : " 差 " + fmt(mx)); });
@@ -1421,14 +1441,17 @@ async function handlePdfFiles(files) {
   // 公司別 vs 各處加總
   Object.keys(coSum).forEach(m => { const s = deptSum[m]; if (!s) return; const c = coSum[m], d = Math.abs(c.rev - s.rev) + Math.abs(c.cogs + c.opx - s.cost);
     html.push(`<div class="ins ${d > 1 ? "warning" : "good"} small"><b>${m} 月：公司損益表 vs 各處加總</b>${d > 1 ? `營收差 ${sgn(c.rev - s.rev)}、成本費用差 ${sgn(c.cogs + c.opx - s.cost)}。差額代表有收支沒標部門，請會計補標。` : "✓ 各處加總與公司損益表一致。"}</div>`); });
-  PDF_PENDING = (nAct || nCo || nBs) ? { next, nextCo, nextBs, nAct, nCo, nBs } : null;
-  box.innerHTML = html.join("") + (PDF_PENDING ? `<div class="row" style="margin-top:8px"><button class="primary" id="pdfOk">確認匯入（${[nAct ? nAct + " 個處×月" : "", nCo ? nCo + " 份公司損益表" : "", nBs ? nBs + " 份資產負債表" : ""].filter(Boolean).join("、")}）</button><button id="pdfNo">取消</button></div>` : "");
+  Object.values(next26).forEach(X => { delete X._seen; });
+  PDF_PENDING = (nAct || nCo || nBs || n26) ? { next, nextCo, nextBs, next26, nAct, nCo, nBs, n26 } : null;
+  box.innerHTML = html.join("") + (PDF_PENDING ? `<div class="row" style="margin-top:8px"><button class="primary" id="pdfOk">確認匯入（${[n26 ? "2026 年 " + n26 + " 份（處×月或公司）" : "", nAct ? "2027 年 " + nAct + " 個處×月" : "", nCo ? nCo + " 份公司損益表" : "", nBs ? nBs + " 份資產負債表" : ""].filter(Boolean).join("、")}）</button><button id="pdfNo">取消</button></div>` : "");
   const ok = document.getElementById("pdfOk");
   if (ok) ok.onclick = async () => {
     const P = PDF_PENDING; if (!P) return;
     if (P.nAct && !(await persist("act2027", P.next))) return;
     if (P.nCo && !(await persist("co2027", P.nextCo))) return;
     if (P.nBs && !(await persist("bs", P.nextBs))) return;
+    if (P.n26 && !(await persist("act2026x", P.next26))) return;
+    if (P.n26) { ACT2026X = P.next26; applyAct2026X(); }
     ACT2027 = P.next; CO2027 = P.nextCo; BSD = P.nextBs; PDF_PENDING = null;
     flash("已匯入。預算控管、各處月報、監控數字已更新。"); render();
   };
@@ -1521,9 +1544,9 @@ VIEWS.report = () => {
     }
   }
   if (r === "yoy") {
-    const a26 = actual(depts, M12, 2026), b27 = budget(depts, M12), n26 = 10;
+    const a26 = actual(depts, M12, 2026), b27 = budget(depts, M12), n26 = N26();
     if (depts && !depts.some(d => ACC_DEPTS.indexOf(d) >= 0)) body = `<p class="muted">${esc(S.scope)} 在 2026 年的會計帳併在「營運處」，沒有自己的實績，無法做年度比較。請改選「群組：營運處」比較五處合計，或到「預算控管」看這一處的 2027 預算。</p>`;
-    else body = `<p class="hint">2026 年化＝2026 實績（1-10 月）÷ 10 × 12${depts ? "（部門別 1-2 月為分攤估算）" : ""}。2027 為 ${S.scen} 預算全年。</p><div class="tablewrap"><table><tr><th class="l">代碼</th><th class="l">科目</th><th>2026 實績</th><th>2026 年化</th><th>2027 預算</th><th>增減</th><th>增減率</th></tr>` +
+    else body = `<p class="hint">2026 年化＝2026 實績（1-${n26} 月）÷ ${n26} × 12${depts ? "（部門別 1-2 月為分攤估算）" : ""}。2027 為 ${S.scen} 預算全年。</p><div class="tablewrap"><table><tr><th class="l">代碼</th><th class="l">科目</th><th>2026 實績</th><th>2026 年化</th><th>2027 預算</th><th>增減</th><th>增減率</th></tr>` +
       ["rev", "cogs", "opx", "nin", "nex"].map(s => `<tr class="sec"><td colspan="7">${SEC_NAME[s]}</td></tr>` + COA.filter(a => a.sec === s && (a26[a.code] || b27[a.code])).map(a => { const x = a26[a.code] || 0, an = x / n26 * 12, b = b27[a.code] || 0; return `<tr><td class="code">${a.code}</td><td class="l">${a.name}</td><td>${fmt(x)}</td><td>${fmt(an)}</td><td>${fmt(b)}</td><td>${sgn(b - an)}</td><td>${Math.abs(an) >= MINBASE ? (pct(ratio(b - an, an)) === "—" ? (b > an ? "大幅增加" : "大幅減少") : pct(ratio(b - an, an))) : (an ? "基期過小" : (b ? "新增" : "—"))}</td></tr>`; }).join("")).join("") +
       (() => { const A1 = totals(a26), B1 = totals(b27); return [["營業收入淨額", "rev"], ["稅前淨利", "pbt"]].map(([l, k]) => `<tr class="tot"><td></td><td class="l">${l}</td><td>${fmt(A1[k])}</td><td>${fmt(A1[k] / n26 * 12)}</td><td>${fmt(B1[k])}</td><td>${sgn(B1[k] - A1[k] / n26 * 12)}</td><td></td></tr>`).join(""); })() + `</table></div>`;
   }
@@ -1609,7 +1632,7 @@ function coaItemsFor(code, d) {
 function coaTable() {
   const a26 = actual(null, M12, 2026), b27 = budget(null, M12);
   const used = {}; ACC_DEPTS.forEach(d => { const h = actual([d], M12, 2026); Object.keys(h).forEach(c => { if (h[c]) (used[c] = used[c] || []).push(d); }); });
-  return `<div class="tablewrap"><table id="coaT"><tr><th class="l">代碼</th><th class="l">會計科目</th><th class="l">類別／性質</th><th class="l">白話用途</th><th class="l">2026 使用的處</th><th>2026 實績（1-10月）</th><th>2027 預算（${S.scen}）</th><th class="l">對應預算明細品項</th></tr>` +
+  return `<div class="tablewrap"><table id="coaT"><tr><th class="l">代碼</th><th class="l">會計科目</th><th class="l">類別／性質</th><th class="l">白話用途</th><th class="l">2026 使用的處</th><th>2026 實績（1-${N26()}月）</th><th>2027 預算（${S.scen}）</th><th class="l">對應預算明細品項</th></tr>` +
     COA.map(a => `<tr data-q="${esc((a.code + a.name + a.desc + (BUDITEMS[a.code] || []).join("")).toLowerCase())}"><td class="code">${a.code}</td><td class="l">${a.name}</td><td class="l">${SEC_NAME[a.sec].replace("（推銷費用）", "")}／${a.nature}</td><td class="l wrap">${esc(a.desc)}</td><td class="l wrap">${(used[a.code] || []).join("、") || '<span class="muted">—</span>'}</td><td>${fmt(a26[a.code] || 0)}</td><td>${fmt(b27[a.code] || 0)}</td><td class="l wrap small">${(BUDITEMS[a.code] || []).map(esc).join("<br>") || '<span class="muted">—</span>'}</td></tr>`).join("") + `</table></div>`;
 }
 // 科目對照說明：可自選月份區間，依處別把收入、成本、費用分成「實際 vs 預算」
@@ -1626,8 +1649,8 @@ function coaRange(d) {
   const c = closed2027(), sub = OPS_SUB.indexOf(d) >= 0;
   let y = S.coaY || (c ? 2027 : 2026);
   if (sub) y = 2027;                                     // 子處 2026 年沒有自己的帳
-  const mx = y === 2026 ? 10 : 12;
-  let f = Math.min(mx, Math.max(1, S.coaF || 1)), t = Math.min(mx, Math.max(1, S.coaT || (y === 2027 ? (c || 12) : 10)));
+  const mx = y === 2026 ? N26() : 12;
+  let f = Math.min(mx, Math.max(1, S.coaF || 1)), t = Math.min(mx, Math.max(1, S.coaT || (y === 2027 ? (c || 12) : N26())));
   if (f > t) { const x = f; f = t; t = x; }
   return { y, f, t, mx, c, sub, M: M12.filter(m => m >= f && m <= t), lab: f === t ? f + " 月" : f + "-" + t + " 月" };
 }
@@ -1697,7 +1720,7 @@ function coaRangePanel(d, R) {
     ${showRev && revL.length ? `<div class="card" style="grid-column:1 / -1"><h3>營收目標達成</h3><p class="hint">${R.lab}｜各收入科目的 ${bLab}目標 vs ${hasA ? aLab : "（待匯入實際）"}｜單位：萬元</p><div class="chartbox" style="height:${Math.max(180, revL.length * 44 + 60)}px"><canvas id="cpR"></canvas></div></div>` : ""}
   </div>`;
   coaRangePanel.data = { cats, revL, A, B, hasA, ref, aLab, bLab };
-  const quick = [["1-3", "第一季"], ["4-6", "第二季"], ["7-9", "第三季"], ["10-12", "第四季"], ["1-6", "上半年"], ["1-" + (R.y === 2027 ? (R.c || 12) : 10), R.y === 2027 && R.c ? "年初至已結帳" : "全年"]]
+  const quick = [["1-3", "第一季"], ["4-6", "第二季"], ["7-9", "第三季"], ["10-12", "第四季"], ["1-6", "上半年"], ["1-" + (R.y === 2027 ? (R.c || 12) : N26()), R.y === 2027 && R.c ? "年初至已結帳" : "全年"]]
     .filter(q => +q[0].split("-")[0] <= R.mx).map(q => { const [a, b] = q[0].split("-").map(Number); return [a, Math.min(b, R.mx), q[1]]; });
   return `<div class="card" style="margin-top:14px"><div class="row" style="justify-content:space-between;align-items:end;margin:0">
       <div><h3 style="margin:0">${esc(d)}｜實際 vs 預算（${R.lab}）</h3><p class="hint" style="margin:4px 0 0">${ref ? "2026 年沒有編預算，這裡用 2026 同月份實際對照 2027 預算（情境 " + S.scen + "），看「照去年的水準，預算夠不夠、營收目標還差多少」。" + est : "2027 實際對照 2027 預算（情境 " + S.scen + "）。剩餘預算＝預算－實際；營收尚差＝目標－實際。"}</p></div>
@@ -1810,7 +1833,7 @@ VIEWS.coa = () => {
 AFTER.coa = () => {
   main.querySelectorAll("[data-coad]").forEach(b => b.onclick = () => { S.coaDept = b.dataset.coad; render(); });
   main.querySelectorAll("[data-coar]").forEach(b => b.onclick = () => { const [f, t] = b.dataset.coar.split("-").map(Number); S.coaF = f; S.coaT = t; render(); });
-  const y = document.getElementById("coaY"); if (y) y.onchange = () => { S.coaY = +y.value; const mx = S.coaY === 2026 ? 10 : 12; if (S.coaT > mx) S.coaT = mx; if (S.coaF > mx) S.coaF = 1; render(); };
+  const y = document.getElementById("coaY"); if (y) y.onchange = () => { S.coaY = +y.value; const mx = S.coaY === 2026 ? N26() : 12; if (S.coaT > mx) S.coaT = mx; if (S.coaF > mx) S.coaF = 1; render(); };
   const f = document.getElementById("coaF"), t = document.getElementById("coaT");
   if (f) f.onchange = () => { S.coaF = +f.value; if (S.coaT < S.coaF) S.coaT = S.coaF; render(); };
   if (t) t.onchange = () => { S.coaT = +t.value; if (S.coaF > S.coaT) S.coaF = S.coaT; render(); };
@@ -1868,9 +1891,9 @@ VIEWS.data = () => {
     </div>
     <p class="small muted" style="margin:8px 0 0">注意：金額一律填正數（收入、成本、費用都是）；只有 4120 銷貨折讓填負數。同一處、同一月份重新匯入會整批覆蓋，可放心重匯更正後的檔案。</p>
   </div>
-  <div class="card" style="grid-column:1 / -1"><h3>上傳財務處報表（PDF）</h3><p class="hint">直接上傳文中系統印出的 PDF，可一次選多個檔案：<b>各部門損益表（單月）</b>、<b>公司損益表（單月）</b>、<b>資產負債表</b>。系統會自動辨識報表種類、期間與部門，先顯示解析結果與檢查（是否和報表合計一致、各處加總是否等於公司別），按「確認匯入」才會寫入。2027 年（116 年）的損益表會匯入成實際數字；2026 年（115 年）的損益表只做核對。</p>
+  <div class="card" style="grid-column:1 / -1"><h3>上傳財務處報表（PDF）</h3><p class="hint">直接上傳文中系統印出的 PDF，可一次選多個檔案：<b>各部門損益表（單月）</b>、<b>公司損益表（單月）</b>、<b>資產負債表</b>。系統會自動辨識報表種類、期間與部門，先顯示解析結果與檢查（是否和報表合計一致、各處加總是否等於公司別），按「確認匯入」才會寫入。2027 年（116 年）的損益表會匯入成實際數字；2026 年（115 年）11、12 月的損益表會補進 2026 實績，1-10 月只做核對（儀表板已內建）。</p>
     <div class="row"><input type="file" id="pdfFile" accept=".pdf,application/pdf" multiple></div><div id="pdfMsg"></div>
-    <p class="small muted">已上傳：2027 部門損益 ${closed2027() ? "1-" + closed2027() + " 月" : "尚無"}｜公司損益表 ${Object.keys(CO2027).length ? Object.keys(CO2027).sort((a, b) => a - b).join("、") + " 月" : "尚無"}｜資產負債表 ${Object.keys(BSD).length ? Object.keys(BSD).sort().join("、") : "尚無"}</p></div>
+    <p class="small muted">已上傳：2027 部門損益 ${closed2027() ? "1-" + closed2027() + " 月" : "尚無"}｜公司損益表 ${Object.keys(CO2027).length ? Object.keys(CO2027).sort((a, b) => a - b).join("、") + " 月" : "尚無"}｜2026 補上傳 ${Object.keys(ACT2026X).length ? Object.keys(ACT2026X).sort((a, b) => a - b).join("、") + " 月" : "尚無"}${Object.keys(ACT2026X).length ? ' <button id="x26Clear">清除 2026 補上傳</button>' : ""}｜資產負債表 ${Object.keys(BSD).length ? Object.keys(BSD).sort().join("、") : "尚無"}</p></div>
   <div class="card"><h3>匯入 2027 實際數字（CSV）</h3><p class="hint">CSV 欄位：<b>月份, 部門, 會計科目代碼, 金額</b>（可多一欄「年度」）。部門用會計的五處：${ACC_DEPTS.join("、")}；若會計有細分營運中心，也可填 ${OPS_SUB.join("、")}。同一處、同一月份會整批覆蓋。收入、成本、費用都填正數；銷貨折讓 4120 填負數。</p>
     <div class="row"><label>檔案沒有月份欄時，套用<select id="actMonth">${M12.map(x => `<option value="${x}" ${x === Math.min(12, closed2027() + 1) ? "selected" : ""}>${x} 月</option>`).join("")}</select></label></div>
     <div class="row"><button id="tplBtn">下載匯入範本</button><input type="file" id="actFile" accept=".csv"></div><div id="actMsg" class="small"></div>
@@ -1899,6 +1922,7 @@ const readFile = (input, cb) => { const f = input.files[0]; if (!f) return; cons
 AFTER.data = () => {
   if (!canManage()) return;
   tplBtn.onclick = () => download("2027實際數字匯入範本.csv", "﻿年度,月份,部門,會計科目代碼,金額\n2027,1,短租處,4101-01,0\n2027,1,短租處,5990-01,0\n2027,1,營運處,6020,0\n", "text/csv;charset=utf-8");
+  const x26 = document.getElementById("x26Clear"); if (x26) confirmBtn(x26, x26.textContent, async () => { if (await persist("act2026x", {})) { ACT2026X = {}; applyAct2026X(); flash("已清除 2026 年 11-12 月的上傳資料。"); render(); } });
   pdfFile.onchange = () => { const fs = [...pdfFile.files]; if (fs.length) handlePdfFiles(fs); pdfFile.value = ""; };
   actFile.onchange = () => readFile(actFile, async text => {
     const rows = parseCsv(text), h = rows[0], ix = k => h.findIndex(x => x.indexOf(k) >= 0);
@@ -1950,10 +1974,10 @@ AFTER.data = () => {
     if (await persist("groups", next)) { GROUPS = next; render(); } else cb.checked = !cb.checked;
   });
   grpReset.onclick = async () => { const next = JSON.parse(JSON.stringify(DEFAULT_GROUPS)); if (await persist("groups", next)) { GROUPS = next; render(); } };
-  expAll.onclick = () => download("全居儀表板資料備份-" + new Date().toISOString().slice(0, 10) + ".json", JSON.stringify({ v: 1, act2027: ACT2027, bud: BUD === BUD2027 ? null : BUD, notes: NOTES, groups: GROUPS, co2027: CO2027, bs: BSD }, null, 1), "application/json");
+  expAll.onclick = () => download("全居儀表板資料備份-" + new Date().toISOString().slice(0, 10) + ".json", JSON.stringify({ v: 1, act2027: ACT2027, bud: BUD === BUD2027 ? null : BUD, notes: NOTES, groups: GROUPS, co2027: CO2027, bs: BSD, act2026x: ACT2026X }, null, 1), "application/json");
   impAll.onchange = () => readFile(impAll, async text => {
     let d; try { d = JSON.parse(text); if (d.v !== 1) throw 0; } catch (e) { flash("檔案格式不符：請選擇本儀表板匯出的 JSON 備份。"); return; }
-    await persist("act2027", d.act2027 || {}); await persist("bud", d.bud || null); await persist("groups", d.groups || GROUPS); await persist("co2027", d.co2027 || {}); await persist("bs", d.bs || {}); CO2027 = d.co2027 || {}; BSD = d.bs || {};
+    await persist("act2027", d.act2027 || {}); await persist("bud", d.bud || null); await persist("groups", d.groups || GROUPS); await persist("co2027", d.co2027 || {}); await persist("bs", d.bs || {}); await persist("act2026x", d.act2026x || {}); ACT2026X = d.act2026x || {}; applyAct2026X(); CO2027 = d.co2027 || {}; BSD = d.bs || {};
     for (const k of Object.keys(d.notes || {})) await saveNote(k, d.notes[k]);
     ACT2027 = d.act2027 || {}; BUD = d.bud || BUD2027; GROUPS = d.groups || GROUPS; flash("已還原備份。"); render();
   });
@@ -1987,6 +2011,7 @@ AFTER.data = () => {
   }
 };
 
+applyAct2026X();
 render();
 initOnline();
 </script>
