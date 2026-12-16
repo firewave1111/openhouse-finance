@@ -112,6 +112,13 @@ nav.tabs { align-items: stretch; gap: 0; }
 .pageintro { background: var(--surface); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 8px; padding: 10px 14px; margin-bottom: 10px; display: grid; gap: 3px; }
 .pi-t { font-size: 14px; } .pi-t b { font-size: 15px; margin-right: 2px; } .pi-t > span:last-child { color: var(--text-2); }
 .pi-h { color: var(--text-2); }
+.monbar { background: var(--surface); border: 1px solid var(--line); border-left: 4px solid var(--s3); border-radius: 10px; padding: 10px 14px 14px; margin-bottom: 14px; }
+.monbar-h { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; margin-bottom: 8px; }
+.monbar .kpi { background: var(--surface-2); border: 0; }
+.mon-table { font-size: 12.5px; } .mon-table th, .mon-table td { padding: 4px 6px; }
+.mon-table tr > :first-child { position: sticky; left: 0; background: var(--surface); z-index: 1; }
+.mon-table tr.sec > :first-child { background: var(--sub); } .mon-table tr.tot > :first-child { background: var(--tot); }
+details.card > summary { cursor: pointer; }
 .feed { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
 .feed > div { background: var(--surface-2); border-radius: 8px; padding: 10px 12px; }
 .feed ul { margin: 6px 0 0; padding-left: 18px; }
@@ -301,10 +308,12 @@ const S = Object.assign({ role: "ceo", year: 2026, scen: "110M", scope: "全公�
 let GROUPS = LS.get("groups", DEFAULT_GROUPS);
 let ACT2027 = LS.get("act2027", {});            // {dept: {code: [12]}}
 let BUD = LS.get("bud", null) || BUD2027;       // {scen: {budDept: {code: [12]}}}
+let CO2027 = LS.get("co2027", {});            // 2027 公司損益表 {月: {科目: 金額}}
+let BSD = LS.get("bs", {});                   // 資產負債表 {"YYYY-MM": {date, items, T, cash}}
 let NOTES = LS.get("notes", {});                // {"2027|Q1|短租處": {text, by, at, reply, replyBy}}
 
 /* ---- 線上共用資料（claude.ai 私人頁面：db＋user）；本機開啟時退回瀏覽器儲存 ---- */
-const DOCS = { act2027: "shared/act2027", bud: "shared/bud", groups: "shared/groups", roles: "shared/roles" };
+const DOCS = { act2027: "shared/act2027", bud: "shared/bud", groups: "shared/groups", roles: "shared/roles", co2027: "shared/co2027", bs: "shared/bs" };
 const DEPT_KEY = { "短租處": "str", "房管處": "prm", "業務處": "biz", "工程處": "eng", "營運處": "ops", "管理處": "adm", "資訊處": "it", "財務處": "fin", "投資處": "inv", "公關處": "pr" };
 let DB = null, USR = null, ME = null, ADMIN = false, ONLINE = false, ROLEMAP = {}, SYNC = "", pendingRender = false;
 function flash(msg) { toast.textContent = msg; toast.hidden = false; clearTimeout(flash.t); flash.t = setTimeout(() => { toast.hidden = true; }, 6000); }
@@ -343,6 +352,8 @@ async function initOnline() {
   const fail = e => { clearTimeout(timer); SYNC = "共用資料讀取中斷（" + (e.code || "") + "），請重新開啟頁面。"; softRender(); };
   db.doc(DOCS.act2027).onSnapshot(s => { ACT2027 = (s.exists && s.data().v) || {}; ok(); softRender(); }, fail);
   db.doc(DOCS.bud).onSnapshot(s => { BUD = (s.exists && s.data().v) || BUD2027; softRender(); }, fail);
+  db.doc(DOCS.co2027).onSnapshot(s => { CO2027 = (s.exists && s.data().v) || {}; softRender(); }, fail);
+  db.doc(DOCS.bs).onSnapshot(s => { BSD = (s.exists && s.data().v) || {}; softRender(); }, fail);
   db.doc(DOCS.groups).onSnapshot(s => { GROUPS = (s.exists && s.data().v) || DEFAULT_GROUPS; softRender(); }, fail);
   db.doc(DOCS.roles).onSnapshot(s => { ROLEMAP = (s.exists && s.data().v) || {}; softRender(); }, fail);
   db.collection("notes").onSnapshot(q => { const n = {}; q.docs.forEach(d => { const x = d.data(); if (x && x.key) n[x.key] = x; }); NOTES = n; softRender(); }, fail);
@@ -467,7 +478,7 @@ const favorable = (sec, diff) => (sec === "rev" || sec === "nin" || sec === "res
 
 /* ================= 框架 ================= */
 const NAV = [
-  { g: "看經營狀況", d: "實績與趨勢", t: [["overview", "經營總覽"], ["pl", "損益明細表"], ["compare", "各處比較"]] },
+  { g: "看經營狀況", d: "實績與趨勢", t: [["overview", "經營總覽"], ["monthly", "各處月報"], ["pl", "損益明細表"], ["compare", "各處比較"]] },
   { g: "2027 預算", d: "編列與執行", t: [["budedit", "編列預算"], ["budget", "預算執行與剩餘"]] },
   { g: "分析與改善", d: "原因與對策", t: [["report", "財務分析報告"], ["notes", "季度改善建議"]] },
   { g: "說明與管理", d: "科目與資料", t: [["coa", "各處科目說明"], ["data", "資料匯入與設定"]] }
@@ -475,6 +486,7 @@ const NAV = [
 const TABS = NAV.reduce((s, x) => s.concat(x.t), []);
 // 每頁：回答什麼問題、怎麼用、使用哪些上方篩選（year 年度、scen 預算情境、scope 範圍、period 期間）
 const TAB_INFO = {
+  monthly: { q: "每一處每個月的營收、成本、費用是多少？和預算差多少？", how: "選處（營收處四處、營運處五處或合計）：逐月列出目標／預算、實際、達成率或使用率，附每個會計科目的逐月明細；2027 年最上方是「預算已用％」與「營收目標達成％」監控數字。", f: ["year", "scen"] },
   overview: { q: "公司或某一處，整體賺不賺錢？", how: "重點數字、月別營收與成本費用走勢、業務線毛利，以及系統依數字自動提出的重點建議。", f: ["year", "scen", "scope", "period"] },
   pl: { q: "每個會計科目、每個月收了多少、花了多少？", how: "依財務處損益表的科目逐月列出；2027 年並列預算、實際與差異。科目旁有白話說明與相關處。", f: ["year", "scen", "scope", "period"] },
   compare: { q: "哪一處賺錢、哪一處花最多？", how: "各處與群組（營收處、營運處）並排比較營收、成本、費用與稅前淨利。", f: ["year", "scen", "period"] },
@@ -525,7 +537,7 @@ function render() {
     ? "資料來源：財務處 115 年 1-10 月綜合損益表（公司別、部門別）"
     : "預算：營運預算系統 FY2027 " + S.scen + "；實際：" + (c ? "已匯入至 " + c + " 月" : "尚未匯入（請至「資料管理」匯入會計月報）"));
   coaUsers.c = {};
-  main.classList.toggle("wide", S.tab === "pl" || S.tab === "budedit");
+  main.classList.toggle("wide", S.tab === "pl" || S.tab === "budedit" || S.tab === "monthly");
   charts.forEach(ch => ch.destroy()); charts = [];
   const f = VIEWS[S.tab]; main.innerHTML = banner() + f();
   if (AFTER[S.tab]) AFTER[S.tab]();
@@ -608,7 +620,7 @@ function insights() {
         `實際 ${fmt(TAc.rev)}，預算 ${fmt(TBc.rev)}，差異 ${sgn(TAc.rev - TBc.rev)}。` + (ach < 1 ? "建議檢視驅動因子（出租率、管理戶數、成交件數）是否低於預算假設。" : "可評估上修後續月份目標或提前投入成長資源。"));
       const full = budget(depts, M12), TF = totals(full), rest = budget(depts, M12.filter(m => m > c)), TR = totals(rest);
       const fc = TAc.pbt + TR.pbt;
-      push(fc >= TF.pbt ? "good" : "warning", `全年稅前淨利預估 ${fmt(fc)}`, `＝實際（1-${c} 月）${fmt(TAc.pbt)}＋未來月份預算 ${fmt(TR.pbt)}；全年預算 ${fmt(TF.pbt)}，預估差異 ${sgn(fc - TF.pbt)}。`);
+      push(fc >= TF.pbt ? "good" : "warning", `全年稅前淨利預估 ${fmt(fc)}`, `＝實際（${c === 1 ? "" : "1-"}${c} 月）${fmt(TAc.pbt)}＋未來月份預算 ${fmt(TR.pbt)}；全年預算 ${fmt(TF.pbt)}，預估差異 ${sgn(fc - TF.pbt)}。`);
       // 與 2026 同期交叉比對
       const d26 = depts ? depts.filter(x => ACC_DEPTS.indexOf(x) >= 0) : null;
       // 部門別 2026 年 1-2 月未分部門，同期比較從 3 月起
@@ -699,12 +711,12 @@ VIEWS.overview = () => {
       (cc ? t("人事成本", wan(A.pers), "成本中心不計人事費率") : t("人事費率", pct(A.rev ? A.pers / A.rev : null), "人事成本 " + wan(A.pers))) +
       t("稅前淨利", `<span class="${A.pbt < 0 ? "neg" : ""}">${wan(A.pbt)}</span>`, cc ? "成本中心的費用由各利潤中心的毛利支應" : "淨利率 " + pct(A.npm));
   }
-  return `<div class="grid kpis">${tiles}</div>
+  return monitorStrip(depts, S.scope) + `<div class="grid kpis">${tiles}</div>
   <div class="grid two" style="margin-top:14px">
     <div class="card"><h3>${S.year === 2027 ? "月別營收：預算 vs 實際" : "月別營收、成本費用與稅前淨利"}</h3><p class="hint">${S.scope}｜單位：萬元${S.year === 2026 && depts ? "｜部門別 1-2 月為估算" : ""}</p><div class="chartbox"><canvas id="c1"></canvas></div></div>
     <div class="card"><h3>${S.year === 2027 ? "月別稅前淨利：預算 vs 實際" : "業務線營收與毛利"}</h3><p class="hint">${S.year === 2027 ? "實際為已匯入月份" : periodLabel() + "｜依會計科目歸到業務線"}</p><div class="chartbox"><canvas id="c2"></canvas></div></div>
   </div>
-  <div class="card" style="margin-top:14px"><h3>重點分析與建議</h3><p class="hint">依財務數字自動演算，詳見「財務分析報告」</p>${insHtml(insights().slice(0, 5))}</div>`;
+  <div class="card" style="margin-top:14px"><h3>重點分析與建議</h3><p class="hint">依財務數字自動演算，詳見「財務分析報告」</p>${insHtml(insights().slice(0, 5))}</div>` + bsCard();
 };
 AFTER.overview = () => {
   const depts = scopeDepts(), cols = columns();
@@ -1163,6 +1175,278 @@ function beRevChart() {
   mount("beRevC", chartBase("bar", { labels: M12.map(m => m + "月"), datasets: [bar("2027 營收目標（營收處合計）", tgt.map(v => v / 10000), css("--s1")), lineDs("2026 同月實績", a26.map(v => v == null ? null : v / 10000), css("--s2"))] }, o));
 }
 
+
+/* ================= 監控數字：預算已用％、營收目標達成％ ================= */
+function monitorStrip(depts, title) {
+  if (S.year !== 2027) return "";
+  const c = closed2027(), M = M12.filter(m => m <= c);
+  const F = totals(budget(depts, M12)), YB = totals(budget(depts, M)), YA = totals(actual(depts, M, 2027));
+  const cf = F.cogs + F.opx, ca = YA.cogs + YA.opx, cyb = YB.cogs + YB.opx, time = c / 12;
+  const showRev = Math.abs(F.rev) >= MINBASE;
+  const bar = (r, tm, rev) => `<div class="bmeter" style="margin-top:6px"><i style="width:${Math.min(100, Math.max(0, (r || 0) * 100)).toFixed(1)}%" class="${rev ? ((r || 0) >= tm ? "" : "fast") : ((r || 0) > 1 ? "over" : (r || 0) > tm + 0.05 ? "fast" : "")}"></i>${tm ? `<b style="left:${(tm * 100).toFixed(1)}%"></b>` : ""}</div>`;
+  const t = (lab, v, sub, b, cls) => `<div class="card kpi mon"><div class="lab">${lab}</div><div class="val ${cls || ""}">${v}</div>${b || ""}<div class="cmp">${sub}</div></div>`;
+  const used = cf ? ca / cf : null, ach = F.rev ? YA.rev / F.rev : null;
+  const tiles = [
+    t("預算已用", c ? pct(used) : "0%", c ? `全年成本費用預算 ${wan(cf)}，${c === 1 ? "" : "1-"}${c} 月已用 ${wan(ca)}｜時間進度 ${pct(time, 0)}${cyb ? `｜對 ${c === 1 ? "" : "1-"}${c} 月預算 ${pct(ca / cyb)}` : ""}` : `全年成本費用預算 ${wan(cf)}｜尚未上傳 2027 實際`, bar(used, time, false), c && used > time + 0.05 ? "neg" : ""),
+    t("剩餘可用預算", wan(cf - ca), c < 12 ? `之後每月平均可用 ${wan((cf - ca) / (12 - c))}` : "已到年底", "", cf - ca < 0 ? "neg" : "")
+  ];
+  if (showRev) tiles.push(
+    t("營收目標達成", c ? pct(ach) : "0%", c ? `全年目標 ${wan(F.rev)}，${c === 1 ? "" : "1-"}${c} 月已達成 ${wan(YA.rev)}${YB.rev ? `｜同期目標達成 ${pct(YA.rev / YB.rev)}` : ""}` : `全年營收目標 ${wan(F.rev)}｜尚未上傳 2027 實際`, bar(ach, time, true), c && ach < time - 0.05 ? "neg" : ""),
+    t("營收目標尚差", F.rev - YA.rev > 0 ? wan(F.rev - YA.rev) : "已達標", c < 12 && F.rev - YA.rev > 0 ? `之後每月平均需 ${wan((F.rev - YA.rev) / (12 - c))}` : "", "", F.rev - YA.rev > 0 ? "" : "pos"));
+  return `<div class="monbar"><div class="monbar-h"><b>監控數字｜${esc(title || S.scope)}｜2027 情境 ${S.scen}</b><span class="small muted">${c ? `已上傳實際至 ${c} 月。進度條的｜是時間進度。` : "尚未上傳 2027 實際：到「資料匯入與設定」上傳財務處每月的 PDF 報表後自動計算。"}</span></div><div class="grid kpis">${tiles.join("")}</div></div>`;
+}
+
+/* ================= 各處月報 ================= */
+const MON_SEL = [["營收處", ["業務處", "房管處", "工程處", "短租處", "營收處合計"]], ["營運處", ["管理處", "財務處", "投資處", "資訊處", "公關處", "營運處合計"]]];
+const monDepts = x => x === "營收處合計" ? ["業務處", "房管處", "工程處", "短租處"] : x === "營運處合計" ? ["營運處"] : [x];
+function monSel() {
+  if (isLimited()) { const d = role().dept; return d === "營運處" ? "營運處合計" : d; }
+  const all = MON_SEL.reduce((s, g) => s.concat(g[1]), []);
+  return all.indexOf(S.monD) >= 0 ? S.monD : "短租處";
+}
+VIEWS.monthly = () => {
+  const x = monSel(), depts = monDepts(x), y = S.year, is27 = y === 2027, c = closed2027();
+  const isOps = MON_SEL[1][1].indexOf(x) >= 0;
+  const chips = isLimited() ? "" : MON_SEL.map(g => `<div class="row" style="margin:6px 0 0;align-items:center"><span class="small muted" style="width:52px">${g[0]}</span>${g[1].map(z => `<button class="chip ${z === x ? "on" : ""}" data-mond="${z}">${z}</button>`).join("")}</div>`).join("");
+  const head = `<div class="card"><h3 style="margin:0">各處月報｜${esc(x)}｜${is27 ? "2027 預算 vs 實際（情境 " + S.scen + "）" : "2026 實績"}</h3>
+    <p class="hint" style="margin:4px 0 0">${isOps ? "營運處各處是成本中心：逐月列出成本與費用的組成（人事、場地、行銷、營運雜支、專業服務、其他）。" : "營收處各處：逐月列出營業收入、營業成本、營業毛利、營業費用與稅前淨利。"}${is27 ? "每個項目分「預算／目標」「實際」「達成率或使用率」三列；累計欄是已上傳實際的月份。" : "2026 年沒有編預算，只列實際；要看預算對照請把上方「年度」切到 2027。"}</p>${chips}</div>`;
+  if (!is27 && OPS_SUB.indexOf(x) >= 0) return head + `<div class="card" style="margin-top:14px"><p class="muted">${esc(x)}在 2026 年的會計帳都記在「營運處」，沒有分開。請選「營運處合計」看 2026 實際，或把上方「年度」切到 2027 看本處預算與實際。</p></div>`;
+  const months = M12.filter(m => is27 || m <= 10), cm = M12.filter(m => m <= c);
+  const TA = {}, TB = {}; months.forEach(m => { TA[m] = totals(actual(depts, [m], y)); if (is27) TB[m] = totals(budget(depts, [m])); });
+  const get = (T, k) => k === "cost" ? T.cogs + T.opx : T[k];
+  const sumT = (list, k, B) => list.reduce((s, m) => s + get(B ? TB[m] : TA[m], k), 0);
+  const fullB = is27 ? totals(budget(depts, M12)) : null;
+  const metrics = isOps ? [["營業成本", "cogs"]].concat(NATURES.map(n => [n === "其他" ? "其他費用" : n, "n_" + n])).concat([["成本＋費用合計", "cost"]])
+    : [["營業收入", "rev"], ["營業成本", "cogs"], ["營業毛利", "gp"], ["營業費用", "opx"], ["稅前淨利", "pbt"]];
+  const live = metrics.filter(([, k]) => months.some(m => get(TA[m], k) || (is27 && get(TB[m], k))) || k === "cost");
+  const est = m => !is27 && depts && m <= 2 ? "（估）" : "";
+  const isRevK = k => k === "rev";
+  const rateK = k => k !== "gp" && k !== "pbt";
+  const rcls = (k, r) => r == null ? "" : isRevK(k) ? (r >= 1 ? "pos" : r < 0.9 ? "neg" : "") : (r > 1 ? "neg" : "");
+  const rate = (a, b) => (!b ? (a ? "預算外" : "—") : pct(a / b));
+  const colsH = months.map(m => `<th>${m}月${est(m)}</th>`).join("") + (is27 ? (c ? `<th>累計<br><span class="small">${c === 1 ? "" : "1-"}${c} 月</span></th>` : "") + `<th>全年預算</th>` : `<th>合計<br><span class="small">1-10 月</span></th>`);
+  let rows = "";
+  live.forEach(([lab, k]) => {
+    if (!is27) { rows += `<tr class="${k === "cost" || k === "pbt" ? "tot" : ""}"><td class="l"><b>${lab}</b></td>${months.map(m => { const v = get(TA[m], k); return `<td class="${v < 0 ? "neg" : ""}">${fmt(v)}</td>`; }).join("")}<td><b>${fmt(sumT(months, k))}</b></td></tr>`; return; }
+    const fb = get(fullB, k), ya = sumT(cm, k), yb = sumT(cm, k, true);
+    rows += `<tr class="sec"><td colspan="${months.length + 2 + (c ? 1 : 0)}">${lab}</td></tr>`;
+    rows += `<tr><td class="l small">${isRevK(k) ? "目標" : "預算"}</td>${months.map(m => `<td class="muted">${fmt(get(TB[m], k))}</td>`).join("")}${c ? `<td class="muted">${fmt(yb)}</td>` : ""}<td><b>${fmt(fb)}</b></td></tr>`;
+    rows += `<tr><td class="l small">實際</td>${months.map(m => m <= c ? `<td class="${get(TA[m], k) < 0 ? "neg" : ""}"><b>${fmt(get(TA[m], k))}</b></td>` : `<td class="muted">—</td>`).join("")}${c ? `<td><b>${fmt(ya)}</b></td>` : ""}<td class="muted">—</td></tr>`;
+    if (c) rows += rateK(k)
+      ? `<tr><td class="l small">${isRevK(k) ? "達成率" : "使用率"}</td>${months.map(m => m <= c ? `<td class="${rcls(k, get(TB[m], k) ? get(TA[m], k) / get(TB[m], k) : null)}">${rate(get(TA[m], k), get(TB[m], k))}</td>` : "<td></td>").join("")}<td class="${rcls(k, yb ? ya / yb : null)}">${rate(ya, yb)}</td><td class="${isRevK(k) ? "" : (fb && ya / fb > c / 12 + 0.05 ? "neg" : "")}" title="${c === 1 ? "" : "1-"}${c} 月實際 ÷ 全年${isRevK(k) ? "目標" : "預算"}">${fb ? pct(ya / fb) : "—"}<br><span class="small muted">占全年</span></td></tr>`
+      : `<tr><td class="l small">差異</td>${months.map(m => m <= c ? `<td class="${get(TA[m], k) - get(TB[m], k) >= 0 ? "pos" : "neg"}">${sgn(get(TA[m], k) - get(TB[m], k))}</td>` : "<td></td>").join("")}<td class="${ya - yb >= 0 ? "pos" : "neg"}">${sgn(ya - yb)}</td><td></td></tr>`;
+  });
+  const sumTable = `<div class="tablewrap"><table class="mon-table"><tr><th class="l">項目</th>${colsH}</tr>${rows}</table></div>`;
+  // 科目明細
+  const AM = {}, BM = {}; months.forEach(m => { AM[m] = actual(depts, [m], y); if (is27) BM[m] = budget(depts, [m]); });
+  const BF = is27 ? budget(depts, M12) : {};
+  const secs = [{ t: "營業收入", f: a => a.sec === "rev" }, { t: "營業成本", f: a => a.sec === "cogs" }].concat(NATURES.map(n => ({ t: "營業費用｜" + n, f: a => a.sec === "opx" && a.nature === n }))).concat([{ t: "營業外收支", f: a => a.sec === "nin" || a.sec === "nex" }]);
+  let det = "";
+  secs.forEach(s => {
+    const L = COA.filter(a => s.f(a) && months.some(m => AM[m][a.code] || (is27 && BM[m][a.code])));
+    if (!L.length) return;
+    det += `<tr class="sec"><td colspan="${months.length + 3 + (is27 && c ? 1 : 0)}">${s.t}</td></tr>` + L.map(a => {
+      const tip = esc(a.desc + (COA_TIPS[a.code] ? "｜" + COA_TIPS[a.code] : ""));
+      if (!is27) return `<tr title="${tip}"><td class="code">${a.code}</td><td class="l">${a.name}</td>${months.map(m => `<td>${AM[m][a.code] ? fmt(AM[m][a.code]) : '<span class="muted">—</span>'}</td>`).join("")}<td><b>${fmt(months.reduce((t, m) => t + (AM[m][a.code] || 0), 0))}</b></td></tr>`;
+      const ya = cm.reduce((t, m) => t + (AM[m][a.code] || 0), 0);
+      return `<tr title="${tip}"><td class="code" rowspan="2">${a.code}</td><td class="l" rowspan="2">${a.name}</td>${months.map(m => `<td class="muted small">${BM[m][a.code] ? fmt(BM[m][a.code]) : "—"}</td>`).join("")}${c ? `<td class="muted small">${fmt(cm.reduce((t, m) => t + (BM[m][a.code] || 0), 0))}</td>` : ""}<td class="small">${fmt(BF[a.code] || 0)}</td></tr>
+        <tr title="${tip}">${months.map(m => m <= c ? `<td>${AM[m][a.code] ? fmt(AM[m][a.code]) : '<span class="muted">0</span>'}</td>` : '<td class="muted">—</td>').join("")}${c ? `<td><b>${fmt(ya)}</b></td>` : ""}<td class="small ${!BF[a.code] && ya ? "neg" : ""}">${BF[a.code] ? (a.sec === "rev" ? "達成 " : "已用 ") + pct(ya / BF[a.code]) : (ya ? "預算外" : "")}</td></tr>`;
+    }).join("");
+  });
+  const detTable = `<details class="card" style="margin-top:14px" open><summary><b>各會計科目逐月明細</b> <span class="small muted">${is27 ? "每個科目上列淺色為預算、下列為實際；最右欄是全年預算與已用／達成比例。" : "滑鼠停在列上可看科目說明。"}</span></summary>
+    <div class="tablewrap" style="margin-top:8px"><table class="mon-table"><tr><th class="l">代碼</th><th class="l">會計科目</th>${months.map(m => `<th>${m}月${est(m)}</th>`).join("")}${is27 ? (c ? `<th>累計 ${c === 1 ? "" : "1-"}${c} 月</th>` : "") + "<th>全年預算／已用</th>" : "<th>合計</th>"}</tr>${det}</table></div></details>`;
+  return head + (is27 ? `<div style="margin-top:14px">${monitorStrip(depts, x)}</div>` : "") +
+    `<div class="grid two" style="margin-top:14px">
+      <div class="card"><h3>${isOps ? "每月成本費用組成" : "每月營收與成本費用"}</h3><p class="hint">${is27 ? (c ? "長條為實際（1-" + c + " 月）" + (isOps ? "" : "") + "，線為預算／目標" : "尚無實際，長條為預算") : "2026 實際"}｜單位：萬元</p><div class="chartbox"><canvas id="mc1"></canvas></div></div>
+      <div class="card"><h3>成本費用結構占比</h3><p class="hint">${is27 ? (c ? "1-" + c + " 月實際（外圈）vs 全年預算（內圈）" : "全年預算") : "2026 年 1-10 月實際"}</p><div class="chartbox"><canvas id="mc2"></canvas></div></div>
+    </div>
+    <div class="card" style="margin-top:14px"><h3>${isOps ? "成本費用逐月總表" : "營收、成本、費用逐月總表"}</h3><p class="hint">${!is27 && depts ? "1-2 月公司尚未分部門，依各處 3-10 月同科目占比分攤（估算）。" : ""}${is27 ? "使用率＝實際 ÷ 預算，超過 100% 標紅；達成率＝實際 ÷ 目標，未達 90% 標紅。最右欄「占全年」＝累計實際 ÷ 全年預算，也就是預算已用％／營收目標達成％。" : ""}</p>${sumTable}</div>` + detTable;
+};
+AFTER.monthly = () => {
+  main.querySelectorAll("[data-mond]").forEach(b => b.onclick = () => { S.monD = b.dataset.mond; render(); });
+  const x = monSel(), depts = monDepts(x), y = S.year, is27 = y === 2027, c = closed2027(), isOps = MON_SEL[1][1].indexOf(x) >= 0;
+  if (!is27 && OPS_SUB.indexOf(x) >= 0) return;
+  const months = M12.filter(m => is27 || m <= 10), L = months.map(m => m + "月");
+  const A = months.map(m => totals(actual(depts, [m], y))), B = is27 ? months.map(m => totals(budget(depts, [m]))) : null;
+  const w = v => v == null ? null : Math.round(v / 1000) / 10;
+  const useA = !is27 || c;
+  if (isOps) {
+    const cats = [["營業成本", T => T.cogs, "--s2"]].concat(NATURES.map((n, i) => [n, T => T["n_" + n], ["--s3", "--s4", "--s5", "--s7", "--s6", "--s8"][i]]));
+    const src = useA ? A : B;
+    const ds = cats.filter(([, f]) => src.some((T, i) => (useA && is27 && months[i] > c) ? false : f(T))).map(([n, f, col]) => bar(n, src.map((T, i) => (useA && is27 && months[i] > c) ? null : w(f(T))), css(col), { stack: "s" }));
+    if (is27 && useA) ds.push(lineDs("成本費用預算", B.map(T => w(T.cogs + T.opx)), css("--text-2")));
+    mount("mc1", chartBase("bar", { labels: L, datasets: ds }, { scales: { x: { stacked: true, ticks: { color: css("--text-2") }, grid: { display: false } }, y: { stacked: true, ticks: { color: css("--text-2"), callback: v => v + "萬" }, grid: { color: css("--line") } } }, plugins: { legend: { position: "top", align: "start", labels: { color: css("--text-2"), boxWidth: 12, boxHeight: 12, usePointStyle: true } }, tooltip: { callbacks: { label: t => " " + t.dataset.label + "：" + (t.parsed.y == null ? "—" : t.parsed.y.toLocaleString() + " 萬") } } } }));
+  } else {
+    const ds = [];
+    if (useA) { ds.push(bar("營收（實際）", A.map((T, i) => is27 && months[i] > c ? null : w(T.rev)), css("--s1"))); ds.push(bar("成本＋費用（實際）", A.map((T, i) => is27 && months[i] > c ? null : w(T.cogs + T.opx)), css("--s2"))); }
+    if (is27) { ds.push(lineDs("營收目標", B.map(T => w(T.rev)), css("--s1"), { borderDash: [5, 4] })); ds.push(lineDs("成本費用預算", B.map(T => w(T.cogs + T.opx)), css("--s2"), { borderDash: [5, 4] })); }
+    else ds.push(lineDs("稅前淨利", A.map(T => w(T.pbt)), css("--s3")));
+    mount("mc1", chartBase("bar", { labels: L, datasets: ds }, { scales: { x: { ticks: { color: css("--text-2") }, grid: { display: false } }, y: { ticks: { color: css("--text-2"), callback: v => v + "萬" }, grid: { color: css("--line") } } }, plugins: { legend: { position: "top", align: "start", labels: { color: css("--text-2"), boxWidth: 12, boxHeight: 12, usePointStyle: true } }, tooltip: { callbacks: { label: t => " " + t.dataset.label + "：" + (t.parsed.y == null ? "—" : t.parsed.y.toLocaleString() + " 萬") } } } }));
+  }
+  const cats = [["營業成本", "cogs", "--s2"]].concat(NATURES.map((n, i) => [n, "n_" + n, ["--s3", "--s4", "--s5", "--s7", "--s6", "--s8"][i]]));
+  const MA = is27 ? M12.filter(m => m <= c) : months;
+  const TA = totals(actual(depts, MA, y)), TBf = is27 ? totals(budget(depts, M12)) : null;
+  const ds2 = [];
+  const cs = cats.filter(([, k]) => (TA[k] > 0) || (TBf && TBf[k] > 0));
+  if (is27) ds2.push({ label: "全年預算", data: cs.map(([, k]) => Math.max(0, TBf[k])), backgroundColor: cs.map(([, , col]) => css(col)), borderColor: css("--surface"), borderWidth: 2 });
+  if (!is27 || c) ds2.unshift({ label: is27 ? "1-" + c + " 月實際" : "2026 實際", data: cs.map(([, k]) => Math.max(0, TA[k])), backgroundColor: cs.map(([, , col]) => css(col)), borderColor: css("--surface"), borderWidth: 2 });
+  mount("mc2", { type: "doughnut", data: { labels: cs.map(x => x[0]), datasets: ds2 }, options: { responsive: true, maintainAspectRatio: false, animation: false, cutout: "45%",
+    plugins: { legend: { position: "right", labels: { color: css("--text-2"), boxWidth: 10, boxHeight: 10, usePointStyle: true } },
+      tooltip: { callbacks: { label: t => { const tot = t.dataset.data.reduce((a, b) => a + b, 0); return " " + t.dataset.label + "｜" + t.label + "：" + fmt(t.parsed) + "（" + pct(tot ? t.parsed / tot : null) + "）"; } } } } } });
+};
+
+/* ================= 上傳財務處 PDF 報表 ================= */
+const PDFJS = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/";
+function loadScript(src) { return new Promise((res, rej) => { const s = document.createElement("script"); s.src = src; s.onload = res; s.onerror = () => rej(new Error("無法載入 " + src)); document.head.appendChild(s); }); }
+async function ensurePdfJs() {
+  if (window.pdfjsLib && window.pdfjsWorker) return;
+  if (!window.pdfjsLib) await loadScript(PDFJS + "pdf.min.js");
+  if (!window.pdfjsWorker) await loadScript(PDFJS + "pdf.worker.min.js");   // 在主執行緒解析，不另開 worker
+  pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS + "pdf.worker.min.js";
+}
+async function pdfPages(buf) {
+  const doc = await pdfjsLib.getDocument({ data: buf }).promise, pages = [];
+  for (let p = 1; p <= doc.numPages; p++) {
+    const tc = await (await doc.getPage(p)).getTextContent(), rows = [];
+    tc.items.forEach(it => {
+      const s = it.str.trim(); if (!s) return;
+      const x = Math.round(it.transform[4]), y = it.transform[5];
+      let r = rows.find(r => Math.abs(r.y - y) < 2.5); if (!r) rows.push(r = { y, it: [] });
+      if (!r.it.some(z => z.x === x && z.s === s)) r.it.push({ x, s });
+    });
+    rows.sort((a, b) => b.y - a.y).forEach(r => r.it.sort((a, b) => a.x - b.x));
+    pages.push(rows.map(r => r.it));
+  }
+  return pages;
+}
+const isNum = s => /^\(?-?[\d,]+(\.\d+)?\)?$/.test(s) && /\d/.test(s);
+const toNum = s => { const neg = /^\(.*\)$/.test(s) || /^-/.test(s); const v = +s.replace(/[(),\-]/g, ""); return neg ? -v : v; };
+const isCode = s => /^\d{4}(-\d{2,3})?$|^\d{6}$/.test(s);
+function parseReport(pages, fname) {
+  const all = pages.map(p => p.map(r => r.map(z => z.s).join(" ")).join("\n")).join("\n");
+  if (/資產負債表/.test(all)) return parseBS(pages, all, fname);
+  if (!/損益表/.test(all)) return { fname, type: "unknown", err: "看不出是損益表或資產負債表" };
+  const pm = all.match(/(\d{3})\/(\d{2})\/(\d{2})\s*[～~]\s*(\d{3})\/(\d{2})\/(\d{2})/);
+  if (!pm) return { fname, type: "pl", err: "找不到報表期間（例如 116/01/01～116/01/31）" };
+  const year = +pm[1] + 1911, m1 = +pm[2], m2 = +pm[5];
+  const units = {}; let cur = null, sawHeader = false;
+  const LBL = ["營業收入淨額", "營業成本", "營業費用總額", "稅前淨利"];
+  pages.forEach(rows => {
+    sawHeader = false;
+    rows.forEach(r => {
+      const f = r[0], txt = r.map(z => z.s);
+      if (txt.indexOf("會計項目") >= 0) { sawHeader = true; return; }
+      if (!sawHeader) return;
+      if (f.x < 60 && !isCode(f.s) && !isNum(f.s) && new Set(txt).size === 1 && !/負責人|會計|製表/.test(f.s)) { cur = f.s; units[cur] = units[cur] || { e: [], tot: {} }; return; }
+      const u = cur || "公司"; units[u] = units[u] || { e: [], tot: {} };
+      if (f.x < 60 && isCode(f.s)) {
+        const nm = r.find(z => z !== f && !isNum(z.s) && !/%$/.test(z.s));
+        const am = r.find(z => z !== f && isNum(z.s) && z.x < 340 && !/%$/.test(z.s));
+        if (am) units[u].e.push({ code: f.s, name: nm ? nm.s : "", nx: nm ? nm.x : 0, v: toNum(am.s) });
+        return;
+      }
+      const lab = r.find(z => LBL.indexOf(z.s) >= 0);
+      if (lab) { const nums = r.filter(z => isNum(z.s) && !/%$/.test(z.s)); if (nums.length) units[u].tot[lab.s] = toNum(nums[nums.length - 1].s); }
+    });
+  });
+  const out = { fname, type: "pl", year, m1, m2, units: {} };
+  Object.keys(units).forEach(u => {
+    const E = units[u].e, h = {};
+    E.forEach(p => {
+      const kids = E.filter(c => c.code.indexOf(p.code + "-") === 0 && c.nx > p.nx);
+      const v = kids.length ? p.v - kids.reduce((s, c) => s + c.v, 0) : p.v;      // 母科目＝子科目合計時只留自己的部分
+      if (Math.abs(v) >= 0.5) h[p.code] = (h[p.code] || 0) + v;
+    });
+    const T = totals(h), rt = units[u].tot, chk = [];
+    [["營業收入淨額", T.rev], ["營業成本", T.cogs], ["營業費用總額", T.opx], ["稅前淨利", T.pbt]].forEach(([k, v]) => { if (rt[k] != null && Math.abs(rt[k] - v) > 1) chk.push(k + " 報表 " + fmt(rt[k]) + "、解析 " + fmt(v)); });
+    const unknown = Object.keys(h).filter(c => !COA_BY[c]);
+    if (E.length) out.units[u] = { h, T, chk, unknown };
+  });
+  return out;
+}
+function parseBS(pages, all, fname) {
+  const dm = all.match(/資料截止日\s*[:：]\s*(\d{3})\/(\d{2})\/(\d{2})/);
+  if (!dm) return { fname, type: "bs", err: "找不到資料截止日" };
+  const items = [];
+  pages.forEach(rows => rows.forEach(r => {
+    [[r.filter(z => z.x < 320), "A"], [r.filter(z => z.x >= 320), "L"]].forEach(([side, sd]) => {
+      const nm = side.find(z => !isNum(z.s)), am = side.find(z => isNum(z.s));
+      if (nm && am && !/列印日期|頁次|資料截止日/.test(nm.s)) items.push({ side: sd, name: nm.s, lvl: nm.x < (sd === "A" ? 33 : 331) ? 0 : 1, v: toNum(am.s) });
+    });
+  }));
+  const T = {}; items.filter(i => i.lvl === 0 || i.name === "本期損益").forEach(i => { T[i.name] = i.v; });
+  const cash = items.filter(i => i.side === "A" && /^(零用金|在途現金|銀行存款|現金)/.test(i.name)).reduce((s, i) => s + i.v, 0);
+  const year = +dm[1] + 1911, m = +dm[2];
+  return { fname, type: "bs", year, m, date: year + "-" + dm[2] + "-" + dm[3], items, T, cash,
+    chk: T["資產總計"] != null && T["負債及權益總計"] != null && Math.abs(T["資產總計"] - T["負債及權益總計"]) > 1 ? ["資產總計與負債及權益總計不相等"] : [] };
+}
+const UNIT_ALIAS = u => { const d = u.replace(/^營運(處|中心)[－-]/, "").replace(/^營運中心$/, "營運處").trim(); return ALL_UNITS.indexOf(d) >= 0 ? d : null; };
+let PDF_PENDING = null;
+async function handlePdfFiles(files) {
+  const box = document.getElementById("pdfMsg"); box.innerHTML = '<p class="small muted">正在讀取 PDF…</p>';
+  try { await ensurePdfJs(); } catch (e) { box.innerHTML = `<div class="ins critical small"><b>無法載入 PDF 解析元件</b>${esc(e.message)}。請確認網路連線後再試。</div>`; return; }
+  const res = [];
+  for (const f of files) { try { res.push(parseReport(await pdfPages(await f.arrayBuffer()), f.name)); } catch (e) { res.push({ fname: f.name, type: "unknown", err: "讀不出內容：" + (e.message || e) }); } }
+  const next = JSON.parse(JSON.stringify(ACT2027)), nextCo = JSON.parse(JSON.stringify(CO2027)), nextBs = JSON.parse(JSON.stringify(BSD));
+  let nAct = 0, nCo = 0, nBs = 0; const html = [], deptSum = {}, coSum = {};
+  res.forEach(r => {
+    if (r.err) { html.push(`<div class="ins critical small"><b>${esc(r.fname)}</b>${esc(r.err)}</div>`); return; }
+    if (r.type === "bs") {
+      nextBs[r.date.slice(0, 7)] = { date: r.date, items: r.items, T: r.T, cash: r.cash }; nBs++;
+      html.push(`<div class="ins ${r.chk.length ? "warning" : "good"} small"><b>${esc(r.fname)}｜資產負債表｜截至 ${r.date}</b>資產總計 ${fmt(r.T["資產總計"])}、負債總計 ${fmt(r.T["負債總計"])}、權益總計 ${fmt(r.T["權益總計"])}、現金及銀行存款 ${fmt(r.cash)}${r.chk.length ? "｜⚠ " + r.chk.join("；") : "｜✓ 借貸平衡"}</div>`);
+      return;
+    }
+    const one = r.m1 === r.m2, per = r.year + " 年 " + (one ? r.m1 + " 月" : r.m1 + "-" + r.m2 + " 月");
+    const us = Object.keys(r.units);
+    const lines = us.map(u => { const x = r.units[u], d = u === "公司" ? "公司" : UNIT_ALIAS(u);
+      return `<tr><td class="l">${esc(u)}${d ? "" : ' <span class="tag">無法對應到處</span>'}</td><td>${fmt(x.T.rev)}</td><td>${fmt(x.T.cogs)}</td><td>${fmt(x.T.opx)}</td><td class="${x.T.pbt < 0 ? "neg" : ""}">${fmt(x.T.pbt)}</td><td class="l small">${x.chk.length ? '<span class="neg">⚠ ' + esc(x.chk.join("；")) + "</span>" : '<span class="pos">✓ 與報表合計一致</span>'}${x.unknown.length ? '<br><span class="neg">科目表沒有：' + esc(x.unknown.join("、")) + "</span>" : ""}</td></tr>`; }).join("");
+    let note = "";
+    if (!one) note = `<span class="neg">這是 ${r.m1}-${r.m2} 月累計報表，不匯入；請上傳單月報表。</span>`;
+    else if (r.year === 2027) {
+      us.forEach(u => { const x = r.units[u];
+        if (u === "公司") { nextCo[r.m1] = x.h; nCo++; coSum[r.m1] = x.T; return; }
+        const d = UNIT_ALIAS(u); if (!d) return;
+        Object.keys(next[d] || {}).forEach(c => { next[d][c][r.m1 - 1] = 0; });
+        next[d] = next[d] || {}; Object.keys(x.h).forEach(c => { next[d][c] = next[d][c] || Array(12).fill(0); next[d][c][r.m1 - 1] = x.h[c]; });
+        nAct++; const s = deptSum[r.m1] = deptSum[r.m1] || { rev: 0, cost: 0, pbt: 0 }; s.rev += x.T.rev; s.cost += x.T.cogs + x.T.opx; s.pbt += x.T.pbt; });
+      note = "確認後匯入 2027 年 " + r.m1 + " 月。";
+    } else if (r.year === 2026) {
+      const diffs = us.map(u => { const x = r.units[u], ref = u === "公司" ? (ACT2026.company[r.m1] || {}) : ((ACT2026.dept[UNIT_ALIAS(u)] || {})[r.m1] || {});
+        const codes = new Set(Object.keys(ref).concat(Object.keys(x.h))); let mx = 0; codes.forEach(c => { mx = Math.max(mx, Math.abs((ref[c] || 0) - (x.h[c] || 0))); }); return u + (mx < 1 ? " ✓" : " 差 " + fmt(mx)); });
+      note = `2026 年報表：只和儀表板內建的 2026 數字核對，不匯入。核對：${esc(diffs.join("、"))}` + (r.m1 === 10 && diffs.some(z => /差/.test(z)) ? "（內建的 10 月是用 1-10 月累計報表減掉 1-9 月推算，含前期調整，所以和 10 月單月報表會有差異）" : "");
+    } else note = `<span class="neg">年度 ${r.year} 不在儀表板範圍，不匯入。</span>`;
+    html.push(`<div class="card" style="margin:8px 0;padding:10px 12px"><b>${esc(r.fname)}</b>｜${us.length === 1 && us[0] === "公司" ? "公司損益表" : "部門損益表（" + us.length + " 個處）"}｜${per}
+      <div class="tablewrap"><table style="margin-top:6px"><tr><th class="l">處</th><th>營業收入</th><th>營業成本</th><th>營業費用</th><th>稅前淨利</th><th class="l">檢查</th></tr>${lines}</table></div><div class="small" style="margin-top:4px">${note}</div></div>`);
+  });
+  // 公司別 vs 各處加總
+  Object.keys(coSum).forEach(m => { const s = deptSum[m]; if (!s) return; const c = coSum[m], d = Math.abs(c.rev - s.rev) + Math.abs(c.cogs + c.opx - s.cost);
+    html.push(`<div class="ins ${d > 1 ? "warning" : "good"} small"><b>${m} 月：公司損益表 vs 各處加總</b>${d > 1 ? `營收差 ${sgn(c.rev - s.rev)}、成本費用差 ${sgn(c.cogs + c.opx - s.cost)}。差額代表有收支沒標部門，請會計補標。` : "✓ 各處加總與公司損益表一致。"}</div>`); });
+  PDF_PENDING = (nAct || nCo || nBs) ? { next, nextCo, nextBs, nAct, nCo, nBs } : null;
+  box.innerHTML = html.join("") + (PDF_PENDING ? `<div class="row" style="margin-top:8px"><button class="primary" id="pdfOk">確認匯入（${[nAct ? nAct + " 個處×月" : "", nCo ? nCo + " 份公司損益表" : "", nBs ? nBs + " 份資產負債表" : ""].filter(Boolean).join("、")}）</button><button id="pdfNo">取消</button></div>` : "");
+  const ok = document.getElementById("pdfOk");
+  if (ok) ok.onclick = async () => {
+    const P = PDF_PENDING; if (!P) return;
+    if (P.nAct && !(await persist("act2027", P.next))) return;
+    if (P.nCo && !(await persist("co2027", P.nextCo))) return;
+    if (P.nBs && !(await persist("bs", P.nextBs))) return;
+    ACT2027 = P.next; CO2027 = P.nextCo; BSD = P.nextBs; PDF_PENDING = null;
+    flash("已匯入。預算控管、各處月報、監控數字已更新。"); render();
+  };
+  const no = document.getElementById("pdfNo"); if (no) no.onclick = () => { PDF_PENDING = null; box.innerHTML = ""; };
+}
+
+/* ================= 資產負債概況（總覽） ================= */
+function bsCard() {
+  const ks = Object.keys(BSD).sort(); if (!ks.length || isLimited()) return "";
+  const k = ks[ks.length - 1], B = BSD[k], T = B.T;
+  const ca = T["流動資產合計"], cl = T["流動負債合計"], ta = T["資產總計"], tl = T["負債總計"], eq = T["權益總計"];
+  const dep = B.items.filter(i => i.side === "L" && /代收款|押金|保證金/.test(i.name)).reduce((s, i) => s + i.v, 0);
+  const tile = (lab, v, sub, cls) => `<div class="card kpi"><div class="lab">${lab}</div><div class="val ${cls || ""}">${v}</div><div class="cmp">${sub}</div></div>`;
+  return `<div class="card" style="margin-top:14px"><h3>資產負債概況｜截至 ${B.date}</h3><p class="hint">來源：上傳的資產負債表。負債裡有一大塊是代收房客租金、押金與保證金（${wan(dep)}），這些錢放在公司帳上但不是公司的，看現金時要扣掉。</p>
+    <div class="grid kpis">${tile("現金及銀行存款", wan(B.cash), "扣除代收款與押金後粗估 " + wan(B.cash - dep), B.cash - dep < 0 ? "neg" : "")}${tile("流動比率", ca && cl ? (ca / cl).toFixed(2) : "—", "流動資產 ÷ 流動負債；低於 1 代表短期負債大於短期資產", ca / cl < 1 ? "neg" : "")}${tile("負債比率", pct(ta ? tl / ta : null), "負債總計 ÷ 資產總計")}${tile("權益總計", wan(eq), "本期損益 " + wan(T["本期損益"]), eq < 0 ? "neg" : "")}</div>
+    ${ks.length > 1 ? `<div class="tablewrap" style="margin-top:10px"><table><tr><th class="l">截止日</th><th>現金及銀行存款</th><th>流動資產</th><th>流動負債</th><th>流動比率</th><th>負債總計</th><th>權益總計</th></tr>${ks.map(x => { const b = BSD[x], t = b.T; return `<tr><td class="l">${b.date}</td><td>${fmt(b.cash)}</td><td>${fmt(t["流動資產合計"])}</td><td>${fmt(t["流動負債合計"])}</td><td>${t["流動負債合計"] ? (t["流動資產合計"] / t["流動負債合計"]).toFixed(2) : "—"}</td><td>${fmt(t["負債總計"])}</td><td>${fmt(t["權益總計"])}</td></tr>`; }).join("")}</table></div>` : ""}</div>`;
+}
+
 const REPORTS = [
   ["summary", "經營摘要與改善建議"], ["lines", "業務線毛利分析"], ["cost", "費用結構分析"], ["trend", "趨勢與異常偵測"],
   ["cross", "2027 實際 vs 2026 同期 vs 預算"], ["variance", "預算差異分析（2027）"], ["yoy", "2026 實績 vs 2027 預算"], ["breakeven", "損益兩平與敏感度試算"]
@@ -1226,11 +1510,11 @@ VIEWS.report = () => {
       }
       if (TB.rev) tips.push([T7.rev >= TB.rev ? "good" : T7.rev >= TB.rev * 0.9 ? "warning" : "critical", `營收預算達成率 ${pct(T7.rev / TB.rev)}`, T7.rev >= TB.rev ? "超前預算，可評估提前投入成長資源。" : "落後預算：回頭檢查驅動因子（出租率、管理戶數、成交件數）哪一項低於假設。"]);
       const ccost = TB.cogs + TB.opx, acost = T7.cogs + T7.opx;
-      if (ccost) tips.push([acost <= ccost ? "good" : "warning", `成本費用使用 ${pct(acost / ccost)}（對 1-${c} 月預算）`, acost <= ccost ? "支出在預算內。" : "支出超前預算，請到「預算控管」看是哪些科目。"]);
+      if (ccost) tips.push([acost <= ccost ? "good" : "warning", `成本費用使用 ${pct(acost / ccost)}（對 ${c === 1 ? "" : "1-"}${c} 月預算）`, acost <= ccost ? "支出在預算內。" : "支出超前預算，請到「預算控管」看是哪些科目。"]);
       const rows = COA.filter(a => A7[a.code] || A6[a.code] || B7[a.code]);
-      body = `<p class="hint">期間：1-${c} 月（已匯入）｜${no26 ? "此處 2026 年的會計帳併在營運處，沒有自己的實績，所以只比對 2027 實際與預算。" : "2026 同期取同樣的月份。"}${depts && !no26 ? `「2026 同期」與「較同期」只比 ${mlab}（2026 年 1-2 月尚未分部門）。` : ""}</p>` +
+      body = `<p class="hint">期間：${c === 1 ? "" : "1-"}${c} 月（已匯入）｜${no26 ? "此處 2026 年的會計帳併在營運處，沒有自己的實績，所以只比對 2027 實際與預算。" : "2026 同期取同樣的月份。"}${depts && !no26 ? `「2026 同期」與「較同期」只比 ${mlab}（2026 年 1-2 月尚未分部門）。` : ""}</p>` +
         insHtml(tips.map(t => ({ level: t[0], title: t[1], body: t[2] }))) +
-        `<div class="tablewrap" style="margin-top:10px"><table><tr><th class="l">代碼</th><th class="l">科目</th>${no26 ? "" : `<th>2026 同期${depts ? "（" + mlab + "）" : ""}</th><th>2027 同期${depts ? "（" + mlab + "）" : ""}</th><th>較同期</th>`}<th>2027 實際（1-${c} 月）</th><th>2027 預算</th><th>較預算</th></tr>` +
+        `<div class="tablewrap" style="margin-top:10px"><table><tr><th class="l">代碼</th><th class="l">科目</th>${no26 ? "" : `<th>2026 同期${depts ? "（" + mlab + "）" : ""}</th><th>2027 同期${depts ? "（" + mlab + "）" : ""}</th><th>較同期</th>`}<th>2027 實際（${c === 1 ? "" : "1-"}${c} 月）</th><th>2027 預算</th><th>較預算</th></tr>` +
         ["rev", "cogs", "opx", "nin", "nex"].map(s => { const L = rows.filter(a => a.sec === s); if (!L.length) return ""; return `<tr class="sec"><td colspan="${no26 ? 5 : 8}">${SEC_NAME[s]}</td></tr>` +
           L.map(a => { const x6 = A6[a.code] || 0, x7 = A7[a.code] || 0, b = B7[a.code] || 0, d = x7 - b; const x7c = A7c[a.code] || 0; return `<tr><td class="code">${a.code}</td><td class="l">${a.name}</td>${no26 ? "" : `<td>${fmt(x6)}</td><td>${fmt(x7c)}</td><td>${g(x7c, x6)}</td>`}<td>${fmt(x7)}</td><td>${fmt(b)}</td><td class="${favorable(a.sec, d) ? "pos" : "neg"}">${sgn(d)}</td></tr>`; }).join(""); }).join("") +
         [["營業收入淨額", "rev", "rev"], ["營業毛利", "gp", "res"], ["營業費用合計", "opx", "opx"], ["稅前淨利", "pbt", "res"]].map(([l, k, s]) => `<tr class="tot"><td></td><td class="l">${l}</td>${no26 ? "" : `<td>${fmt(T6[k])}</td><td>${fmt(T7c[k])}</td><td>${g(T7c[k], T6[k])}</td>`}<td>${fmt(T7[k])}</td><td>${fmt(TB[k])}</td><td class="${favorable(s, T7[k] - TB[k]) ? "pos" : "neg"}">${sgn(T7[k] - TB[k])}</td></tr>`).join("") + `</table></div>`;
@@ -1571,7 +1855,7 @@ VIEWS.data = () => {
         <ul class="small"><li>來源：文中系統「部門別綜合損益表」，期間選當月 1 日至月底（單月，不是累計）。</li>
         <li>要有的欄位：<b>部門、會計科目代碼、金額</b>（科目名稱可有可無）。</li>
         <li>部門至少分到：業務處、短租處、房管處、工程處、營運處。</li>
-        <li>匯出成 Excel 或 CSV 後，整理成本頁的「匯入範本」格式（年度, 月份, 部門, 會計科目代碼, 金額）上傳；檔案沒有月份欄時，匯入前先選月份。</li></ul></div>
+        <li><b>最簡單：</b>直接把文中系統印出的 PDF 上傳到本頁「上傳財務處報表（PDF）」，系統會自動讀出部門、科目與金額。</li><li>或匯出成 Excel 或 CSV 後，整理成本頁的「匯入範本」格式（年度, 月份, 部門, 會計科目代碼, 金額）上傳；檔案沒有月份欄時，匯入前先選月份。</li></ul></div>
       <div><span class="tag on">必要</span><b>② 營運處分到五個處</b>
         <ul class="small"><li>營運處的五個處（管理、資訊、財務、投資、公關）要各自看預算剩多少，需要請會計在文中系統建立這五個部門代號，費用入帳時就分開記。</li>
         <li>分開以後，匯入檔的「部門」直接填管理處、資訊處、財務處、投資處、公關處。</li>
@@ -1584,7 +1868,10 @@ VIEWS.data = () => {
     </div>
     <p class="small muted" style="margin:8px 0 0">注意：金額一律填正數（收入、成本、費用都是）；只有 4120 銷貨折讓填負數。同一處、同一月份重新匯入會整批覆蓋，可放心重匯更正後的檔案。</p>
   </div>
-  <div class="card"><h3>匯入 2027 實際數字（會計月報）</h3><p class="hint">CSV 欄位：<b>月份, 部門, 會計科目代碼, 金額</b>（可多一欄「年度」）。部門用會計的五處：${ACC_DEPTS.join("、")}；若會計有細分營運中心，也可填 ${OPS_SUB.join("、")}。同一處、同一月份會整批覆蓋。收入、成本、費用都填正數；銷貨折讓 4120 填負數。</p>
+  <div class="card" style="grid-column:1 / -1"><h3>上傳財務處報表（PDF）</h3><p class="hint">直接上傳文中系統印出的 PDF，可一次選多個檔案：<b>各部門損益表（單月）</b>、<b>公司損益表（單月）</b>、<b>資產負債表</b>。系統會自動辨識報表種類、期間與部門，先顯示解析結果與檢查（是否和報表合計一致、各處加總是否等於公司別），按「確認匯入」才會寫入。2027 年（116 年）的損益表會匯入成實際數字；2026 年（115 年）的損益表只做核對。</p>
+    <div class="row"><input type="file" id="pdfFile" accept=".pdf,application/pdf" multiple></div><div id="pdfMsg"></div>
+    <p class="small muted">已上傳：2027 部門損益 ${closed2027() ? "1-" + closed2027() + " 月" : "尚無"}｜公司損益表 ${Object.keys(CO2027).length ? Object.keys(CO2027).sort((a, b) => a - b).join("、") + " 月" : "尚無"}｜資產負債表 ${Object.keys(BSD).length ? Object.keys(BSD).sort().join("、") : "尚無"}</p></div>
+  <div class="card"><h3>匯入 2027 實際數字（CSV）</h3><p class="hint">CSV 欄位：<b>月份, 部門, 會計科目代碼, 金額</b>（可多一欄「年度」）。部門用會計的五處：${ACC_DEPTS.join("、")}；若會計有細分營運中心，也可填 ${OPS_SUB.join("、")}。同一處、同一月份會整批覆蓋。收入、成本、費用都填正數；銷貨折讓 4120 填負數。</p>
     <div class="row"><label>檔案沒有月份欄時，套用<select id="actMonth">${M12.map(x => `<option value="${x}" ${x === Math.min(12, closed2027() + 1) ? "selected" : ""}>${x} 月</option>`).join("")}</select></label></div>
     <div class="row"><button id="tplBtn">下載匯入範本</button><input type="file" id="actFile" accept=".csv"></div><div id="actMsg" class="small"></div>
     <p class="small muted">目前已匯入：${c ? "1-" + c + " 月，共 " + Object.keys(ACT2027).length + " 個處" : "尚無"}　<button id="actClear">清除 2027 實際數字</button></p></div>
@@ -1612,6 +1899,7 @@ const readFile = (input, cb) => { const f = input.files[0]; if (!f) return; cons
 AFTER.data = () => {
   if (!canManage()) return;
   tplBtn.onclick = () => download("2027實際數字匯入範本.csv", "﻿年度,月份,部門,會計科目代碼,金額\n2027,1,短租處,4101-01,0\n2027,1,短租處,5990-01,0\n2027,1,營運處,6020,0\n", "text/csv;charset=utf-8");
+  pdfFile.onchange = () => { const fs = [...pdfFile.files]; if (fs.length) handlePdfFiles(fs); pdfFile.value = ""; };
   actFile.onchange = () => readFile(actFile, async text => {
     const rows = parseCsv(text), h = rows[0], ix = k => h.findIndex(x => x.indexOf(k) >= 0);
     const I = { m: ix("月"), d: ix("部門"), c: ix("代碼"), v: ix("金額"), y: ix("年度") };
@@ -1662,10 +1950,10 @@ AFTER.data = () => {
     if (await persist("groups", next)) { GROUPS = next; render(); } else cb.checked = !cb.checked;
   });
   grpReset.onclick = async () => { const next = JSON.parse(JSON.stringify(DEFAULT_GROUPS)); if (await persist("groups", next)) { GROUPS = next; render(); } };
-  expAll.onclick = () => download("全居儀表板資料備份-" + new Date().toISOString().slice(0, 10) + ".json", JSON.stringify({ v: 1, act2027: ACT2027, bud: BUD === BUD2027 ? null : BUD, notes: NOTES, groups: GROUPS }, null, 1), "application/json");
+  expAll.onclick = () => download("全居儀表板資料備份-" + new Date().toISOString().slice(0, 10) + ".json", JSON.stringify({ v: 1, act2027: ACT2027, bud: BUD === BUD2027 ? null : BUD, notes: NOTES, groups: GROUPS, co2027: CO2027, bs: BSD }, null, 1), "application/json");
   impAll.onchange = () => readFile(impAll, async text => {
     let d; try { d = JSON.parse(text); if (d.v !== 1) throw 0; } catch (e) { flash("檔案格式不符：請選擇本儀表板匯出的 JSON 備份。"); return; }
-    await persist("act2027", d.act2027 || {}); await persist("bud", d.bud || null); await persist("groups", d.groups || GROUPS);
+    await persist("act2027", d.act2027 || {}); await persist("bud", d.bud || null); await persist("groups", d.groups || GROUPS); await persist("co2027", d.co2027 || {}); await persist("bs", d.bs || {}); CO2027 = d.co2027 || {}; BSD = d.bs || {};
     for (const k of Object.keys(d.notes || {})) await saveNote(k, d.notes[k]);
     ACT2027 = d.act2027 || {}; BUD = d.bud || BUD2027; GROUPS = d.groups || GROUPS; flash("已還原備份。"); render();
   });
