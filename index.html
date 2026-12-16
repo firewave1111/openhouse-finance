@@ -1354,7 +1354,8 @@ function parseReport(pages, fname) {
       if (f.x < 60 && isCode(f.s)) {
         const nm = r.find(z => z !== f && !isNum(z.s) && !/%$/.test(z.s));
         const am = r.find(z => z !== f && isNum(z.s) && z.x < 340 && !/%$/.test(z.s));
-        if (am) units[u].e.push({ code: f.s, name: nm ? nm.s : "", nx: nm ? nm.x : 0, v: toNum(am.s) });
+        if (am) { let v = toNum(am.s); const A = COA_BY[f.s] || {}; if ((A.sec === "rev" && /^減/.test(A.name || "")) || (nm && /^減/.test(nm.s) && A.sec === "rev")) v = -Math.abs(v);   // 銷貨折讓等「減項」在報表印正數，實際要從營收扣掉
+          units[u].e.push({ code: f.s, name: nm ? nm.s : "", nx: nm ? nm.x : 0, v }); }
         return;
       }
       const lab = r.find(z => LBL.indexOf(z.s) >= 0);
@@ -1443,7 +1444,8 @@ async function handlePdfFiles(files) {
     html.push(`<div class="ins ${d > 1 ? "warning" : "good"} small"><b>${m} 月：公司損益表 vs 各處加總</b>${d > 1 ? `營收差 ${sgn(c.rev - s.rev)}、成本費用差 ${sgn(c.cogs + c.opx - s.cost)}。差額代表有收支沒標部門，請會計補標。` : "✓ 各處加總與公司損益表一致。"}</div>`); });
   Object.values(next26).forEach(X => { delete X._seen; });
   PDF_PENDING = (nAct || nCo || nBs || n26) ? { next, nextCo, nextBs, next26, nAct, nCo, nBs, n26 } : null;
-  box.innerHTML = html.join("") + (PDF_PENDING ? `<div class="row" style="margin-top:8px"><button class="primary" id="pdfOk">確認匯入（${[n26 ? "2026 年 " + n26 + " 份（處×月或公司）" : "", nAct ? "2027 年 " + nAct + " 個處×月" : "", nCo ? nCo + " 份公司損益表" : "", nBs ? nBs + " 份資產負債表" : ""].filter(Boolean).join("、")}）</button><button id="pdfNo">取消</button></div>` : "");
+  const okBar = PDF_PENDING ? `<div class="ins info small" style="margin:8px 0"><b>解析完成，資料還沒寫入</b>請核對下方結果，再按最下面的「確認匯入」。</div>` : `<div class="ins warning small" style="margin:8px 0"><b>這批檔案沒有可匯入的資料</b>請看下方各檔案的說明（例如累計報表、1-10 月只做核對）。</div>`;
+  box.innerHTML = okBar + html.join("") + (PDF_PENDING ? `<div class="row" style="margin-top:8px"><button class="primary" id="pdfOk">確認匯入（${[n26 ? "2026 年 " + n26 + " 份（處×月或公司）" : "", nAct ? "2027 年 " + nAct + " 個處×月" : "", nCo ? nCo + " 份公司損益表" : "", nBs ? nBs + " 份資產負債表" : ""].filter(Boolean).join("、")}）</button><button id="pdfNo">取消</button></div>` : "");
   const ok = document.getElementById("pdfOk");
   if (ok) ok.onclick = async () => {
     const P = PDF_PENDING; if (!P) return;
@@ -1456,6 +1458,7 @@ async function handlePdfFiles(files) {
     flash("已匯入。預算控管、各處月報、監控數字已更新。"); render();
   };
   const no = document.getElementById("pdfNo"); if (no) no.onclick = () => { PDF_PENDING = null; box.innerHTML = ""; };
+  box.scrollIntoView({ block: "start", behavior: "smooth" });
 }
 
 /* ================= 資產負債概況（總覽） ================= */
@@ -1892,7 +1895,7 @@ VIEWS.data = () => {
     <p class="small muted" style="margin:8px 0 0">注意：金額一律填正數（收入、成本、費用都是）；只有 4120 銷貨折讓填負數。同一處、同一月份重新匯入會整批覆蓋，可放心重匯更正後的檔案。</p>
   </div>
   <div class="card" style="grid-column:1 / -1"><h3>上傳財務處報表（PDF）</h3><p class="hint">直接上傳文中系統印出的 PDF，可一次選多個檔案：<b>各部門損益表（單月）</b>、<b>公司損益表（單月）</b>、<b>資產負債表</b>。系統會自動辨識報表種類、期間與部門，先顯示解析結果與檢查（是否和報表合計一致、各處加總是否等於公司別），按「確認匯入」才會寫入。2027 年（116 年）的損益表會匯入成實際數字；2026 年（115 年）11、12 月的損益表會補進 2026 實績，1-10 月只做核對（儀表板已內建）。</p>
-    <div class="row"><input type="file" id="pdfFile" accept=".pdf,application/pdf" multiple></div><div id="pdfMsg"></div>
+    <div class="row" style="align-items:center"><input type="file" id="pdfFile" accept=".pdf,application/pdf" multiple><span class="small muted">選好檔案後，下方會出現解析結果，最下面有「確認匯入」按鈕；按了才會寫入。</span></div><div id="pdfMsg"></div>
     <p class="small muted">已上傳：2027 部門損益 ${closed2027() ? "1-" + closed2027() + " 月" : "尚無"}｜公司損益表 ${Object.keys(CO2027).length ? Object.keys(CO2027).sort((a, b) => a - b).join("、") + " 月" : "尚無"}｜2026 補上傳 ${Object.keys(ACT2026X).length ? Object.keys(ACT2026X).sort((a, b) => a - b).join("、") + " 月" : "尚無"}${Object.keys(ACT2026X).length ? ' <button id="x26Clear">清除 2026 補上傳</button>' : ""}｜資產負債表 ${Object.keys(BSD).length ? Object.keys(BSD).sort().join("、") : "尚無"}</p></div>
   <div class="card"><h3>匯入 2027 實際數字（CSV）</h3><p class="hint">CSV 欄位：<b>月份, 部門, 會計科目代碼, 金額</b>（可多一欄「年度」）。部門用會計的五處：${ACC_DEPTS.join("、")}；若會計有細分營運中心，也可填 ${OPS_SUB.join("、")}。同一處、同一月份會整批覆蓋。收入、成本、費用都填正數；銷貨折讓 4120 填負數。</p>
     <div class="row"><label>檔案沒有月份欄時，套用<select id="actMonth">${M12.map(x => `<option value="${x}" ${x === Math.min(12, closed2027() + 1) ? "selected" : ""}>${x} 月</option>`).join("")}</select></label></div>
