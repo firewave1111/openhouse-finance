@@ -119,6 +119,29 @@ nav.tabs { align-items: stretch; gap: 0; }
 .mon-table tr > :first-child { position: sticky; left: 0; background: var(--surface); z-index: 1; }
 .mon-table tr.sec > :first-child { background: var(--sub); } .mon-table tr.tot > :first-child { background: var(--tot); }
 details.card > summary { cursor: pointer; }
+.upsteps { display: flex; gap: 0; list-style: none; padding: 0; margin: 0 0 14px; counter-reset: s; }
+.upsteps li { flex: 1; display: flex; align-items: center; gap: 8px; padding: 10px 12px; background: var(--surface); border: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+.upsteps li:first-child { border-radius: 10px 0 0 10px; } .upsteps li:last-child { border-radius: 0 10px 10px 0; } .upsteps li + li { border-left: 0; }
+.upsteps li span { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: var(--surface-2); font-weight: 600; flex: none; }
+.upsteps li.on { color: var(--text); font-weight: 600; background: var(--accent-soft); } .upsteps li.on span { background: var(--accent); color: #fff; }
+.upsteps li.done { color: var(--text-2); } .upsteps li.done span { background: var(--good); color: #fff; }
+.updrop { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 34px 16px; border: 2px dashed var(--line); border-radius: 12px; background: var(--surface-2); cursor: pointer; text-align: center; }
+.updrop:hover, .updrop.hot { border-color: var(--accent); background: var(--accent-soft); }
+.updrop b { font-size: 16px; }
+.upspin { width: 36px; height: 36px; border: 4px solid var(--surface-2); border-top-color: var(--accent); border-radius: 50%; animation: upspin 1s linear infinite; margin: 20px auto; }
+@keyframes upspin { to { transform: rotate(360deg); } }
+.upverdict { display: grid; gap: 2px; padding: 12px 14px; border-radius: 8px; margin: 6px 0 10px; border: 1px solid var(--line); }
+.upverdict b { font-size: 15px; } .upverdict.ok { border-color: var(--good); background: color-mix(in srgb, var(--good) 12%, transparent); }
+.upverdict.warn { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 12%, transparent); } .upverdict.bad { border-color: var(--crit); background: color-mix(in srgb, var(--crit) 12%, transparent); }
+.upsum { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; } .upsum > div { background: var(--surface-2); border-radius: 8px; padding: 8px 12px; display: grid; }
+.upfile { border: 1px solid var(--line); border-left: 4px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 8px 0; }
+.upf-good { border-left-color: var(--good); } .upf-warning { border-left-color: var(--warn); } .upf-critical { border-left-color: var(--crit); } .upf-info { border-left-color: var(--s1); }
+.upfile-h { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.upic { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700; background: var(--surface-2); }
+.upact { position: sticky; bottom: 8px; margin-top: 14px; box-shadow: 0 4px 18px rgba(0,0,0,.12); z-index: 4; }
+.upgo { font-size: 15px; padding: 8px 22px; }
+.upfinish { text-align: center; padding: 30px 16px; } .upbig { width: 64px; height: 64px; border-radius: 50%; background: var(--good); color: #fff; font-size: 34px; display: grid; place-items: center; margin: 0 auto 8px; }
+@media (max-width: 640px) { .upsteps { flex-direction: column; } .upsteps li { border-radius: 0 !important; border-left: 1px solid var(--line) !important; } }
 .feed { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
 .feed > div { background: var(--surface-2); border-radius: 8px; padding: 10px 12px; }
 .feed ul { margin: 6px 0 0; padding-left: 18px; }
@@ -309,12 +332,13 @@ let GROUPS = LS.get("groups", DEFAULT_GROUPS);
 let ACT2027 = LS.get("act2027", {});            // {dept: {code: [12]}}
 let BUD = LS.get("bud", null) || BUD2027;       // {scen: {budDept: {code: [12]}}}
 let ACT2026X = LS.get("act2026x", {});        // 上傳補齊的 2026 年 11-12 月 {月: {company: {科目}, dept: {處: {科目}}}}
+let UPLOG = LS.get("uplog", []);                // 上傳紀錄
 let CO2027 = LS.get("co2027", {});            // 2027 公司損益表 {月: {科目: 金額}}
 let BSD = LS.get("bs", {});                   // 資產負債表 {"YYYY-MM": {date, items, T, cash}}
 let NOTES = LS.get("notes", {});                // {"2027|Q1|短租處": {text, by, at, reply, replyBy}}
 
 /* ---- 線上共用資料（claude.ai 私人頁面：db＋user）；本機開啟時退回瀏覽器儲存 ---- */
-const DOCS = { act2027: "shared/act2027", bud: "shared/bud", groups: "shared/groups", roles: "shared/roles", co2027: "shared/co2027", bs: "shared/bs", act2026x: "shared/act2026x" };
+const DOCS = { act2027: "shared/act2027", bud: "shared/bud", groups: "shared/groups", roles: "shared/roles", co2027: "shared/co2027", bs: "shared/bs", act2026x: "shared/act2026x", uplog: "shared/uplog" };
 const DEPT_KEY = { "短租處": "str", "房管處": "prm", "業務處": "biz", "工程處": "eng", "營運處": "ops", "管理處": "adm", "資訊處": "it", "財務處": "fin", "投資處": "inv", "公關處": "pr" };
 let DB = null, USR = null, ME = null, ADMIN = false, ONLINE = false, ROLEMAP = {}, SYNC = "", pendingRender = false;
 function flash(msg) { toast.textContent = msg; toast.hidden = false; clearTimeout(flash.t); flash.t = setTimeout(() => { toast.hidden = true; }, 6000); }
@@ -354,6 +378,7 @@ async function initOnline() {
   db.doc(DOCS.act2027).onSnapshot(s => { ACT2027 = (s.exists && s.data().v) || {}; ok(); softRender(); }, fail);
   db.doc(DOCS.bud).onSnapshot(s => { BUD = (s.exists && s.data().v) || BUD2027; softRender(); }, fail);
   db.doc(DOCS.act2026x).onSnapshot(s => { ACT2026X = (s.exists && s.data().v) || {}; applyAct2026X(); softRender(); }, fail);
+  db.doc(DOCS.uplog).onSnapshot(s => { UPLOG = (s.exists && s.data().v) || []; softRender(); }, fail);
   db.doc(DOCS.co2027).onSnapshot(s => { CO2027 = (s.exists && s.data().v) || {}; softRender(); }, fail);
   db.doc(DOCS.bs).onSnapshot(s => { BSD = (s.exists && s.data().v) || {}; softRender(); }, fail);
   db.doc(DOCS.groups).onSnapshot(s => { GROUPS = (s.exists && s.data().v) || DEFAULT_GROUPS; softRender(); }, fail);
@@ -493,7 +518,7 @@ const NAV = [
   { g: "看經營狀況", d: "實績與趨勢", t: [["overview", "經營總覽"], ["monthly", "各處月報"], ["pl", "損益明細表"], ["compare", "各處比較"]] },
   { g: "2027 預算", d: "編列與執行", t: [["budedit", "編列預算"], ["budget", "預算執行與剩餘"]] },
   { g: "分析與改善", d: "原因與對策", t: [["report", "財務分析報告"], ["notes", "季度改善建議"]] },
-  { g: "說明與管理", d: "科目與資料", t: [["coa", "各處科目說明"], ["data", "資料匯入與設定"]] }
+  { g: "資料與說明", d: "每月上傳、科目與設定", t: [["upload", "上傳財務報表"], ["coa", "各處科目說明"], ["data", "資料匯入與設定"]] }
 ];
 const TABS = NAV.reduce((s, x) => s.concat(x.t), []);
 // 每頁：回答什麼問題、怎麼用、使用哪些上方篩選（year 年度、scen 預算情境、scope 範圍、period 期間）
@@ -507,6 +532,7 @@ const TAB_INFO = {
   report: { q: "數字背後的原因是什麼？該怎麼改善？", how: "8 種報告：經營摘要、業務線毛利、費用結構、趨勢與異常、2027 vs 2026 同期、預算差異、2026 實績 vs 2027 預算、損益兩平試算。", f: ["year", "scen", "scope", "period"] },
   notes: { q: "每季的檢討與改善措施寫在哪裡？", how: "處長每季填寫差異原因、改善措施、負責人與完成時間；執行長、營運長可在同一處回覆。", f: ["year"] },
   coa: { q: "這個會計科目是什麼意思？我這一處用了哪些？", how: "在頁面內選處、選月份區間：看本處各科目的實際 vs 預算、占比圖、剩餘預算與營收尚差，再往下看每個科目的白話說明。", f: ["scen"] },
+  upload: { q: "每月結帳後，怎麼把財務處的報表放進儀表板？", how: "四個步驟：① 選擇 PDF（可拖曳、可多選）→ ② 系統自動解析並檢核（和報表合計是否一致、各處加總是否等於公司別、會不會覆蓋舊資料）→ ③ 檢核沒問題按「確認送出」→ ④ 完成，各頁數字立即更新並留下上傳紀錄。", f: [] },
   data: { q: "每個月要提供什麼資料？怎麼匯入？", how: "列出財務處每月要提供的報表；匯入 2027 實際數字與預算、設定群組與角色、備份與還原。", f: [] }
 };
 const FILTER_LABEL = { year: "年度", scen: "預算情境", scope: "範圍", period: "期間" };
@@ -535,7 +561,7 @@ function render() {
   S.scope = fillSelect(fScope, scopes().map(x => [x, x === "全公司" ? "全公司" : x]), S.scope);
   S.period = fillSelect(fPeriod, periods(), S.period);
   fTheme.value = S.theme || "";
-  const allowed = TABS.filter(t => !(isLimited() && t[0] === "compare") && !(t[0] === "data" && !canManage()));
+  const allowed = TABS.filter(t => !(isLimited() && t[0] === "compare") && !((t[0] === "data" || t[0] === "upload") && !canManage()));
   if (!allowed.some(t => t[0] === S.tab)) S.tab = "overview";
   const ok = id => allowed.some(t => t[0] === id);
   tabs.innerHTML = NAV.map(n => { const ts = n.t.filter(t => ok(t[0])); if (!ts.length) return "";
@@ -1473,6 +1499,162 @@ function bsCard() {
     ${ks.length > 1 ? `<div class="tablewrap" style="margin-top:10px"><table><tr><th class="l">截止日</th><th>現金及銀行存款</th><th>流動資產</th><th>流動負債</th><th>流動比率</th><th>負債總計</th><th>權益總計</th></tr>${ks.map(x => { const b = BSD[x], t = b.T; return `<tr><td class="l">${b.date}</td><td>${fmt(b.cash)}</td><td>${fmt(t["流動資產合計"])}</td><td>${fmt(t["流動負債合計"])}</td><td>${t["流動負債合計"] ? (t["流動資產合計"] / t["流動負債合計"]).toFixed(2) : "—"}</td><td>${fmt(t["負債總計"])}</td><td>${fmt(t["權益總計"])}</td></tr>`; }).join("")}</table></div>` : ""}</div>`;
 }
 
+
+/* ================= 上傳財務報表：選檔 → 解析檢核 → 確認送出 → 完成 ================= */
+let UP = { step: 1, busy: false, res: null, plan: null, ack: false, done: null };
+const UP_STEPS = ["選擇報表檔案", "自動解析與檢核", "確認送出", "完成"];
+function upPlan(res) {
+  const P = { next: JSON.parse(JSON.stringify(ACT2027)), nextCo: JSON.parse(JSON.stringify(CO2027)), nextBs: JSON.parse(JSON.stringify(BSD)), next26: JSON.parse(JSON.stringify(ACT2026X)),
+    nAct: 0, nCo: 0, nBs: 0, n26: 0, files: [], checks: [], months: [] };
+  const deptSum = {}, coSum = {}, over = [];
+  let errN = 0, warnN = 0;
+  const chk = (lvl, t, d) => { P.checks.push({ lvl, t, d }); if (lvl === "critical") errN++; if (lvl === "warning") warnN++; };
+  res.forEach(r => {
+    const F = { name: r.fname, kind: "", per: "", act: "", lvl: "good", units: [] };
+    if (r.err) { F.kind = "無法辨識"; F.act = r.err; F.lvl = "critical"; chk("critical", r.fname + "：無法讀取", r.err); P.files.push(F); return; }
+    if (r.type === "bs") {
+      F.kind = "資產負債表"; F.per = "截至 " + r.date;
+      const k = r.date.slice(0, 7); if (BSD[k]) over.push("資產負債表 " + k);
+      P.nextBs[k] = { date: r.date, items: r.items, T: r.T, cash: r.cash }; P.nBs++;
+      F.act = "匯入資產負債表（" + k + "）"; F.bs = r;
+      if (r.chk.length) { F.lvl = "critical"; chk("critical", r.fname + "：資產負債表不平衡", r.chk.join("；")); }
+      P.files.push(F); P.months.push("資產負債表 " + k); return;
+    }
+    const one = r.m1 === r.m2, us = Object.keys(r.units), isCo = us.length === 1 && us[0] === "公司";
+    F.kind = isCo ? "公司損益表" : "部門損益表"; F.per = r.year + " 年 " + (one ? r.m1 + " 月" : r.m1 + "-" + r.m2 + " 月");
+    us.forEach(u => { const x = r.units[u], d = u === "公司" ? "公司" : UNIT_ALIAS(u);
+      F.units.push({ u, d, T: x.T, chk: x.chk, unknown: x.unknown });
+      if (x.chk.length) { F.lvl = "critical"; chk("critical", r.fname + "｜" + u + "：解析數字和報表合計不一致", x.chk.join("；")); }
+      if (!d) { if (F.lvl !== "critical") F.lvl = "warning"; chk("warning", r.fname + "｜" + u + "：部門名稱對不到儀表板的處", "這個處的數字不會匯入。請確認文中系統的部門名稱，或告訴管理者新增對應。"); }
+      if (x.unknown.length) { if (F.lvl !== "critical") F.lvl = "warning"; chk("warning", r.fname + "｜" + u + "：有科目不在科目表", x.unknown.join("、") + "。這些金額會存下來，但不會算進營收、成本、費用合計，請通知管理者把新科目加進科目表。"); }
+    });
+    if (!one) { F.act = "累計報表，不匯入（請改傳單月報表）"; F.lvl = "warning"; chk("warning", r.fname + "：這是 " + r.m1 + "-" + r.m2 + " 月累計報表", "只接受單月報表，這份不會匯入。"); P.files.push(F); return; }
+    const K = r.year + " 年 " + r.m1 + " 月";
+    if (r.year === 2027) {
+      us.forEach(u => { const x = r.units[u];
+        if (u === "公司") { if (CO2027[r.m1]) over.push("2027 年 " + r.m1 + " 月公司損益表"); P.nextCo[r.m1] = x.h; P.nCo++; coSum[K] = x.T; return; }
+        const d = UNIT_ALIAS(u); if (!d) return;
+        if (Object.values(ACT2027[d] || {}).some(a => a[r.m1 - 1])) over.push("2027 年 " + r.m1 + " 月" + d);
+        Object.keys(P.next[d] || {}).forEach(c => { P.next[d][c][r.m1 - 1] = 0; });
+        P.next[d] = P.next[d] || {}; Object.keys(x.h).forEach(c => { P.next[d][c] = P.next[d][c] || Array(12).fill(0); P.next[d][c][r.m1 - 1] = x.h[c]; });
+        P.nAct++; const s = deptSum[K] = deptSum[K] || { rev: 0, cost: 0 }; s.rev += x.T.rev; s.cost += x.T.cogs + x.T.opx; });
+      F.act = "匯入 2027 年 " + r.m1 + " 月實際"; P.months.push(K);
+    } else if (r.year === 2026 && r.m1 >= 11) {
+      const X = (P._fresh26 = P._fresh26 || {})[r.m1] ? P.next26[r.m1] : (P.next26[r.m1] = {}); P._fresh26[r.m1] = 1;   // 同一批第一次遇到這個月：整月重來
+      if (ACT2026X[r.m1]) over.push("2026 年 " + r.m1 + " 月");
+      us.forEach(u => { const x = r.units[u];
+        if (u === "公司") { X.company = x.h; coSum[K] = x.T; P.n26++; return; }
+        let d = UNIT_ALIAS(u); if (!d) return; if (OPS_SUB.indexOf(d) >= 0) d = "營運處";
+        X.dept = X.dept || {}; const hh = Object.assign({}, X.dept[d] || {}); add(hh, x.h); X.dept[d] = hh; P.n26++;
+        const s = deptSum[K] = deptSum[K] || { rev: 0, cost: 0 }; s.rev += x.T.rev; s.cost += x.T.cogs + x.T.opx; });
+      F.act = "補進 2026 年 " + r.m1 + " 月實績"; P.months.push(K);
+    } else if (r.year === 2026) {
+      const diffs = us.map(u => { const x = r.units[u], ref = u === "公司" ? (ACT2026.company[r.m1] || {}) : ((ACT2026.dept[UNIT_ALIAS(u)] || {})[r.m1] || {});
+        const codes = new Set(Object.keys(ref).concat(Object.keys(x.h))); let mx = 0; codes.forEach(c => { mx = Math.max(mx, Math.abs((ref[c] || 0) - (x.h[c] || 0))); }); return u + (mx < 1 ? " ✓" : " 差 " + fmt(mx)); });
+      F.act = "1-10 月儀表板已內建，只核對不匯入：" + diffs.join("、") + (r.m1 === 10 && diffs.some(z => /差/.test(z)) ? "（內建 10 月由累計報表推算，含前期調整）" : "");
+      if (F.lvl === "good") F.lvl = "info";
+    } else { F.act = "年度 " + r.year + " 不在儀表板範圍，不匯入"; F.lvl = "warning"; chk("warning", r.fname + "：年度不在範圍", "只接受 2026 年 11-12 月與 2027 年的報表。"); }
+    P.files.push(F);
+  });
+  delete P._fresh26; P.months = [...new Set(P.months)];
+  Object.keys(coSum).forEach(K => { const s = deptSum[K]; if (!s) { chk("info", K + "：只有公司損益表", "沒有同月份的部門損益表，無法核對各處加總。"); return; }
+    const c = coSum[K], dr = c.rev - s.rev, dc = c.cogs + c.opx - s.cost;
+    if (Math.abs(dr) + Math.abs(dc) > 1) chk("warning", K + "：各處加總和公司損益表不一致", "營收差 " + sgn(dr) + "、成本費用差 " + sgn(dc) + "。差額代表有收支沒標部門，請會計補標後重傳。");
+    else chk("good", K + "：各處加總＝公司損益表", "營收、成本、費用都一致。"); });
+  Object.keys(deptSum).forEach(K => { if (!coSum[K]) chk("info", K + "：沒有公司損益表", "建議同時上傳公司損益表，系統才能核對各處加總。"); });
+  if (over.length) chk("warning", "會覆蓋已上傳的資料", over.join("、") + "。送出後以這次上傳的為準。");
+  const okFiles = P.files.filter(f => f.lvl === "good").length;
+  if (okFiles) P.checks.unshift({ lvl: "good", t: okFiles + " 份報表解析數字與報表合計一致", d: "營業收入淨額、營業成本、營業費用總額、稅前淨利逐處核對；資產負債表核對借貸平衡。" });
+  P.err = errN; P.warn = warnN; P.n = P.nAct + P.nCo + P.nBs + P.n26;
+  return P;
+}
+async function upRun(files) {
+  UP = { step: 2, busy: true, res: null, plan: null, ack: false, done: null, names: files.map(f => f.name) }; render();
+  try { await ensurePdfJs(); } catch (e) { UP.busy = false; UP.fatal = "無法載入 PDF 解析元件：" + e.message + "。請確認網路連線後再試。"; render(); return; }
+  const res = [];
+  for (const f of files) { try { res.push(parseReport(await pdfPages(await f.arrayBuffer()), f.name)); } catch (e) { res.push({ fname: f.name, type: "unknown", err: "讀不出內容：" + (e.message || e) }); } }
+  UP.res = res; UP.plan = upPlan(res); UP.busy = false; render();
+}
+async function upCommit() {
+  const P = UP.plan; if (!P || P.err || !P.n) return;
+  UP.saving = true; render();
+  const ok = async (k, v) => await persist(k, v);
+  if (P.nAct && !(await ok("act2027", P.next))) { UP.saving = false; render(); return; }
+  if (P.nCo && !(await ok("co2027", P.nextCo))) { UP.saving = false; render(); return; }
+  if (P.nBs && !(await ok("bs", P.nextBs))) { UP.saving = false; render(); return; }
+  if (P.n26 && !(await ok("act2026x", P.next26))) { UP.saving = false; render(); return; }
+  ACT2027 = P.next; CO2027 = P.nextCo; BSD = P.nextBs; if (P.n26) { ACT2026X = P.next26; applyAct2026X(); }
+  const entry = { at: new Date().toLocaleString("zh-TW"), by: role().name, files: P.files.map(f => f.name), months: P.months, warn: P.warn };
+  const log = [entry].concat(UPLOG || []).slice(0, 50);
+  if (await ok("uplog", log)) UPLOG = log;
+  UP = { step: 4, done: { months: P.months, files: P.files.length, has27: !!(P.nAct || P.nCo), has26: !!P.n26, hasBs: !!P.nBs } }; render();
+}
+VIEWS.upload = () => {
+  if (!canManage()) return `<div class="card"><p class="muted">上傳財務報表需要儀表板的「編輯者」權限。</p></div>`;
+  const st = UP.step;
+  const bar = `<ol class="upsteps">${UP_STEPS.map((s, i) => `<li class="${i + 1 < st ? "done" : i + 1 === st ? "on" : ""}"><span>${i + 1 < st ? "✓" : i + 1}</span>${s}</li>`).join("")}</ol>`;
+  let body = "";
+  if (st === 1) {
+    body = `<div class="card"><h3>步驟 1｜選擇財務處的報表檔案</h3><p class="hint">每月結帳後，從文中系統印出 PDF，一次選多個檔案即可。系統會自動辨識報表種類、期間與部門。</p>
+      <label class="updrop" id="upDrop"><input type="file" id="upFile" accept=".pdf,application/pdf" multiple hidden>
+        <b>把 PDF 拖到這裡，或點這裡選擇檔案</b><span class="small muted">可一次選多個；選好後會自動開始檢核，檢核完才會請你確認送出</span></label>
+      <div class="feed" style="margin-top:12px">
+        <div><span class="tag on">必要</span><b>各部門損益表（單月）</b><div class="small">文中系統「部門別綜合損益表」，期間選當月 1 日到月底。每頁一個處。</div></div>
+        <div><span class="tag on">建議</span><b>公司損益表（單月）</b><div class="small">用來核對各處加總是否等於公司別。</div></div>
+        <div><span class="tag">選用</span><b>資產負債表</b><div class="small">月底的資產負債表，總覽會顯示現金、流動比率、負債比率。</div></div>
+      </div>
+      <p class="small muted" style="margin:10px 0 0">會匯入：2027 年各月、2026 年 11-12 月。2026 年 1-10 月儀表板已內建，上傳只核對。累計報表（例如 1-3 月）不會匯入。</p></div>`;
+  } else if (st === 2) {
+    const P = UP.plan;
+    if (UP.fatal) body = `<div class="card"><div class="ins critical"><b>無法解析</b>${esc(UP.fatal)}</div><button id="upBack">重新選擇檔案</button></div>`;
+    else if (UP.busy) body = `<div class="card"><h3>步驟 2｜正在解析與檢核…</h3><p class="hint">${esc((UP.names || []).join("、"))}</p><div class="upspin"></div></div>`;
+    else {
+      const icon = l => l === "critical" ? "✗" : l === "warning" ? "!" : l === "info" ? "i" : "✓";
+      const fileCards = P.files.map(f => `<div class="upfile upf-${f.lvl}"><div class="upfile-h"><span class="upic">${icon(f.lvl)}</span><b>${esc(f.name)}</b><span class="tag">${f.kind}</span><span class="small muted">${f.per}</span></div>
+        <div class="small" style="margin:4px 0 6px">${esc(f.act)}</div>
+        ${f.units.length ? `<div class="tablewrap"><table><tr><th class="l">處</th><th>營業收入</th><th>營業成本</th><th>營業費用</th><th>稅前淨利</th><th class="l">檢核</th></tr>${f.units.map(x => `<tr><td class="l">${esc(x.u)}${x.d ? "" : ' <span class="tag">對不到處</span>'}</td><td>${fmt(x.T.rev)}</td><td>${fmt(x.T.cogs)}</td><td>${fmt(x.T.opx)}</td><td class="${x.T.pbt < 0 ? "neg" : ""}">${fmt(x.T.pbt)}</td><td class="l small">${x.chk.length ? '<span class="neg">✗ ' + esc(x.chk.join("；")) + "</span>" : '<span class="pos">✓ 與報表合計一致</span>'}${x.unknown.length ? '<br><span class="neg">! 新科目：' + esc(x.unknown.join("、")) + "</span>" : ""}</td></tr>`).join("")}</table></div>` : ""}
+        ${f.bs ? `<div class="small">資產總計 ${fmt(f.bs.T["資產總計"])}｜負債總計 ${fmt(f.bs.T["負債總計"])}｜權益總計 ${fmt(f.bs.T["權益總計"])}｜現金及銀行存款 ${fmt(f.bs.cash)}　${f.lvl === "critical" ? '<span class="neg">✗ 借貸不平衡</span>' : '<span class="pos">✓ 借貸平衡</span>'}</div>` : ""}</div>`).join("");
+      const checks = P.checks.map(c => `<div class="ins ${c.lvl} small"><b>${icon(c.lvl)} ${esc(c.t)}</b>${esc(c.d)}</div>`).join("");
+      const verdict = P.err ? `<div class="upverdict bad"><b>檢核未通過：${P.err} 個錯誤</b><span>有錯誤時不能送出。請把錯誤的檔案拿掉或請會計更正後，重新選擇檔案。</span></div>`
+        : !P.n ? `<div class="upverdict warn"><b>這批檔案沒有可匯入的資料</b><span>請看下方各檔案的說明。</span></div>`
+        : P.warn ? `<div class="upverdict warn"><b>檢核通過，有 ${P.warn} 個提醒</b><span>請看過提醒並勾選「我已確認」後再送出。</span></div>`
+        : `<div class="upverdict ok"><b>檢核全部通過</b><span>可以確認送出。</span></div>`;
+      const can = !P.err && P.n && (!P.warn || UP.ack);
+      body = `<div class="card"><h3>步驟 2｜檢核結果</h3>${verdict}
+        <div class="upsum"><div><span class="small muted">將寫入</span><b>${P.months.length ? esc(P.months.join("、")) : "—"}</b></div>
+          <div><span class="small muted">內容</span><b>${[P.nAct ? "2027 部門損益 " + P.nAct + " 筆（處×月）" : "", P.nCo ? "2027 公司損益表 " + P.nCo + " 份" : "", P.n26 ? "2026 補上傳 " + P.n26 + " 筆" : "", P.nBs ? "資產負債表 " + P.nBs + " 份" : ""].filter(Boolean).join("、") || "—"}</b></div></div>
+        <h3 style="margin-top:14px">檢核項目</h3>${checks}
+        <h3 style="margin-top:14px">各檔案解析結果</h3>${fileCards}</div>
+        <div class="card upact">${P.warn && !P.err && P.n ? `<label class="small" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="upAck" ${UP.ack ? "checked" : ""}> 我已看過以上提醒，確認要送出</label>` : ""}
+          <div class="row" style="margin:10px 0 0"><button id="upBack">重新選擇檔案</button><span style="flex:1"></span>
+          <button class="primary upgo" id="upGo" ${can ? "" : "disabled"}>${UP.saving ? "送出中…" : "確認送出，更新報表"}</button></div>
+          <p class="small muted" style="margin:6px 0 0">${can ? "按下後資料會寫入儀表板，所有頁面立即更新。" : P.err ? "有錯誤，不能送出。" : !P.n ? "沒有可送出的資料。" : "請先勾選上方的確認。"}</p></div>`;
+    }
+  } else if (st === 4) {
+    const D = UP.done;
+    body = `<div class="card upfinish"><div class="upbig">✓</div><h3>上傳完成</h3><p>已寫入：<b>${esc(D.months.join("、"))}</b>（${D.files} 份檔案）。各頁面數字已更新。</p>
+      <div class="row" style="justify-content:center;margin-top:12px">${D.has27 ? '<button class="primary" data-goto="monthly">看各處月報</button><button data-goto="budget">看預算執行與剩餘</button>' : ""}${D.has26 ? '<button class="primary" data-goto="pl">看 2026 損益明細</button>' : ""}<button data-goto="overview">看經營總覽</button><button id="upAgain">再上傳一批</button></div></div>`;
+  }
+  const log = (UPLOG || []).slice(0, 10);
+  const logHtml = st === 1 || st === 4 ? `<div class="card" style="margin-top:14px"><h3>最近上傳紀錄</h3>${log.length ? `<div class="tablewrap"><table><tr><th class="l">時間</th><th class="l">上傳者</th><th class="l">寫入月份</th><th class="l">檔案</th></tr>${log.map(e => `<tr><td class="l">${esc(e.at)}</td><td class="l">${esc(e.by)}</td><td class="l">${esc((e.months || []).join("、"))}${e.warn ? ' <span class="tag">有 ' + e.warn + " 個提醒</span>" : ""}</td><td class="l wrap small">${esc((e.files || []).join("、"))}</td></tr>`).join("")}</table></div>` : '<p class="muted small">還沒有上傳紀錄。</p>'}
+    <p class="small muted" style="margin:8px 0 0">目前資料：2027 部門損益 ${closed2027() ? "1-" + closed2027() + " 月" : "尚無"}｜2027 公司損益表 ${Object.keys(CO2027).length ? Object.keys(CO2027).sort((a, b) => a - b).join("、") + " 月" : "尚無"}｜2026 補上傳 ${Object.keys(ACT2026X).length ? Object.keys(ACT2026X).sort((a, b) => a - b).join("、") + " 月" : "尚無"}｜資產負債表 ${Object.keys(BSD).length ? Object.keys(BSD).sort().join("、") : "尚無"}。要刪除或更正，到「資料匯入與設定」。</p></div>` : "";
+  return bar + body + logHtml;
+};
+AFTER.upload = () => {
+  const inp = document.getElementById("upFile"), drop = document.getElementById("upDrop");
+  if (inp) inp.onchange = () => { const fs = [...inp.files].filter(f => /\.pdf$/i.test(f.name)); if (fs.length) upRun(fs); else flash("請選擇 PDF 檔。"); };
+  if (drop) {
+    ["dragenter", "dragover"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("hot"); }));
+    ["dragleave", "drop"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("hot"); }));
+    drop.addEventListener("drop", e => { const fs = [...e.dataTransfer.files].filter(f => /\.pdf$/i.test(f.name)); if (fs.length) upRun(fs); else flash("請拖入 PDF 檔。"); });
+  }
+  const back = document.getElementById("upBack"); if (back) back.onclick = () => { UP = { step: 1 }; render(); };
+  const again = document.getElementById("upAgain"); if (again) again.onclick = () => { UP = { step: 1 }; render(); };
+  const ack = document.getElementById("upAck"); if (ack) ack.onchange = () => { UP.ack = ack.checked; render(); };
+  const go = document.getElementById("upGo"); if (go) go.onclick = () => { if (!go.disabled && !UP.saving) upCommit(); };
+  main.querySelectorAll("[data-goto]").forEach(b => b.onclick = () => { S.tab = b.dataset.goto; if (b.dataset.goto !== "pl") S.year = UP.done && UP.done.has27 ? 2027 : S.year; else S.year = 2026; UP = { step: 1 }; render(); scrollTo(0, 0); });
+};
+
 const REPORTS = [
   ["summary", "經營摘要與改善建議"], ["lines", "業務線毛利分析"], ["cost", "費用結構分析"], ["trend", "趨勢與異常偵測"],
   ["cross", "2027 實際 vs 2026 同期 vs 預算"], ["variance", "預算差異分析（2027）"], ["yoy", "2026 實績 vs 2027 預算"], ["breakeven", "損益兩平與敏感度試算"]
@@ -1895,7 +2077,7 @@ VIEWS.data = () => {
     <p class="small muted" style="margin:8px 0 0">注意：金額一律填正數（收入、成本、費用都是）；只有 4120 銷貨折讓填負數。同一處、同一月份重新匯入會整批覆蓋，可放心重匯更正後的檔案。</p>
   </div>
   <div class="card" style="grid-column:1 / -1"><h3>上傳財務處報表（PDF）</h3><p class="hint">直接上傳文中系統印出的 PDF，可一次選多個檔案：<b>各部門損益表（單月）</b>、<b>公司損益表（單月）</b>、<b>資產負債表</b>。系統會自動辨識報表種類、期間與部門，先顯示解析結果與檢查（是否和報表合計一致、各處加總是否等於公司別），按「確認匯入」才會寫入。2027 年（116 年）的損益表會匯入成實際數字；2026 年（115 年）11、12 月的損益表會補進 2026 實績，1-10 月只做核對（儀表板已內建）。</p>
-    <div class="row" style="align-items:center"><input type="file" id="pdfFile" accept=".pdf,application/pdf" multiple><span class="small muted">選好檔案後，下方會出現解析結果，最下面有「確認匯入」按鈕；按了才會寫入。</span></div><div id="pdfMsg"></div>
+    <div class="row" style="align-items:center"><button class="primary" data-tab="upload">前往「上傳財務報表」</button><span class="small muted">每月上傳請用這個四步驟流程（選檔 → 檢核 → 確認送出 → 完成）。</span></div>
     <p class="small muted">已上傳：2027 部門損益 ${closed2027() ? "1-" + closed2027() + " 月" : "尚無"}｜公司損益表 ${Object.keys(CO2027).length ? Object.keys(CO2027).sort((a, b) => a - b).join("、") + " 月" : "尚無"}｜2026 補上傳 ${Object.keys(ACT2026X).length ? Object.keys(ACT2026X).sort((a, b) => a - b).join("、") + " 月" : "尚無"}${Object.keys(ACT2026X).length ? ' <button id="x26Clear">清除 2026 補上傳</button>' : ""}｜資產負債表 ${Object.keys(BSD).length ? Object.keys(BSD).sort().join("、") : "尚無"}</p></div>
   <div class="card"><h3>匯入 2027 實際數字（CSV）</h3><p class="hint">CSV 欄位：<b>月份, 部門, 會計科目代碼, 金額</b>（可多一欄「年度」）。部門用會計的五處：${ACC_DEPTS.join("、")}；若會計有細分營運中心，也可填 ${OPS_SUB.join("、")}。同一處、同一月份會整批覆蓋。收入、成本、費用都填正數；銷貨折讓 4120 填負數。</p>
     <div class="row"><label>檔案沒有月份欄時，套用<select id="actMonth">${M12.map(x => `<option value="${x}" ${x === Math.min(12, closed2027() + 1) ? "selected" : ""}>${x} 月</option>`).join("")}</select></label></div>
@@ -1926,7 +2108,7 @@ AFTER.data = () => {
   if (!canManage()) return;
   tplBtn.onclick = () => download("2027實際數字匯入範本.csv", "﻿年度,月份,部門,會計科目代碼,金額\n2027,1,短租處,4101-01,0\n2027,1,短租處,5990-01,0\n2027,1,營運處,6020,0\n", "text/csv;charset=utf-8");
   const x26 = document.getElementById("x26Clear"); if (x26) confirmBtn(x26, x26.textContent, async () => { if (await persist("act2026x", {})) { ACT2026X = {}; applyAct2026X(); flash("已清除 2026 年 11-12 月的上傳資料。"); render(); } });
-  pdfFile.onchange = () => { const fs = [...pdfFile.files]; if (fs.length) handlePdfFiles(fs); pdfFile.value = ""; };
+  { const pf = document.getElementById("pdfFile"); if (pf) pf.onchange = () => { const fs = [...pf.files]; if (fs.length) handlePdfFiles(fs); pf.value = ""; }; }
   actFile.onchange = () => readFile(actFile, async text => {
     const rows = parseCsv(text), h = rows[0], ix = k => h.findIndex(x => x.indexOf(k) >= 0);
     const I = { m: ix("月"), d: ix("部門"), c: ix("代碼"), v: ix("金額"), y: ix("年度") };
