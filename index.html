@@ -102,6 +102,16 @@ main.wide { max-width: none; }
 .be-table tr.tot > :nth-child(1), .be-table tr.tot > :nth-child(2) { background: var(--tot); }
 .be-table td:nth-child(1) { width: 62px; min-width: 62px; }
 button:disabled { opacity: .5; cursor: default; }
+.navg { display: flex; flex-direction: column; padding: 0 10px; border-left: 1px solid var(--line); }
+.navg:first-child { border-left: 0; padding-left: 0; }
+.navg-h { font-size: 12.5px; font-weight: 600; color: var(--text); padding: 0 12px; white-space: nowrap; }
+.navg-h span { font-weight: 400; color: var(--muted); margin-left: 6px; font-size: 11.5px; }
+.navg-b { display: flex; gap: 2px; }
+nav.tabs { align-items: stretch; gap: 0; }
+.foff { opacity: .45; }
+.pageintro { background: var(--surface); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 8px; padding: 10px 14px; margin-bottom: 10px; display: grid; gap: 3px; }
+.pi-t { font-size: 14px; } .pi-t b { font-size: 15px; margin-right: 2px; } .pi-t > span:last-child { color: var(--text-2); }
+.pi-h { color: var(--text-2); }
 .feed { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
 .feed > div { background: var(--surface-2); border-radius: 8px; padding: 10px 12px; }
 .feed ul { margin: 6px 0 0; padding-left: 18px; }
@@ -456,10 +466,26 @@ const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).
 const favorable = (sec, diff) => (sec === "rev" || sec === "nin" || sec === "res") ? diff >= 0 : diff <= 0;
 
 /* ================= 框架 ================= */
-const TABS = [
-  ["overview", "總覽"], ["budget", "預算控管"], ["budedit", "預算編列"], ["pl", "損益明細（會計科目）"], ["compare", "部門與群組比較"],
-  ["report", "財務分析報告"], ["coa", "科目對照說明"], ["notes", "季度改善建議"], ["data", "資料管理"]
+const NAV = [
+  { g: "看經營狀況", d: "實績與趨勢", t: [["overview", "經營總覽"], ["pl", "損益明細表"], ["compare", "各處比較"]] },
+  { g: "2027 預算", d: "編列與執行", t: [["budedit", "編列預算"], ["budget", "預算執行與剩餘"]] },
+  { g: "分析與改善", d: "原因與對策", t: [["report", "財務分析報告"], ["notes", "季度改善建議"]] },
+  { g: "說明與管理", d: "科目與資料", t: [["coa", "各處科目說明"], ["data", "資料匯入與設定"]] }
 ];
+const TABS = NAV.reduce((s, x) => s.concat(x.t), []);
+// 每頁：回答什麼問題、怎麼用、使用哪些上方篩選（year 年度、scen 預算情境、scope 範圍、period 期間）
+const TAB_INFO = {
+  overview: { q: "公司或某一處，整體賺不賺錢？", how: "重點數字、月別營收與成本費用走勢、業務線毛利，以及系統依數字自動提出的重點建議。", f: ["year", "scen", "scope", "period"] },
+  pl: { q: "每個會計科目、每個月收了多少、花了多少？", how: "依財務處損益表的科目逐月列出；2027 年並列預算、實際與差異。科目旁有白話說明與相關處。", f: ["year", "scen", "scope", "period"] },
+  compare: { q: "哪一處賺錢、哪一處花最多？", how: "各處與群組（營收處、營運處）並排比較營收、成本、費用與稅前淨利。", f: ["year", "scen", "period"] },
+  budedit: { q: "2027 年每一處、每個科目、每個月要編多少？", how: "以 2026 實際用到的科目為基礎逐月編列，可對照 2026 實績；營收處同時看到營業額月目標。按「儲存」後全站數字一起更新。", f: ["scen"] },
+  budget: { q: "預算用了多少、還剩多少？營收目標達成多少？", how: "依處、依科目列出剩餘可用預算、使用率、年底預估與超支預警。匯入 2027 每月實際數字後才會有實際欄。", f: ["scen", "scope"] },
+  report: { q: "數字背後的原因是什麼？該怎麼改善？", how: "8 種報告：經營摘要、業務線毛利、費用結構、趨勢與異常、2027 vs 2026 同期、預算差異、2026 實績 vs 2027 預算、損益兩平試算。", f: ["year", "scen", "scope", "period"] },
+  notes: { q: "每季的檢討與改善措施寫在哪裡？", how: "處長每季填寫差異原因、改善措施、負責人與完成時間；執行長、營運長可在同一處回覆。", f: ["year"] },
+  coa: { q: "這個會計科目是什麼意思？我這一處用了哪些？", how: "在頁面內選處、選月份區間：看本處各科目的實際 vs 預算、占比圖、剩餘預算與營收尚差，再往下看每個科目的白話說明。", f: ["scen"] },
+  data: { q: "每個月要提供什麼資料？怎麼匯入？", how: "列出財務處每月要提供的報表；匯入 2027 實際數字與預算、設定群組與角色、備份與還原。", f: [] }
+};
+const FILTER_LABEL = { year: "年度", scen: "預算情境", scope: "範圍", period: "期間" };
 let charts = [];
 function save() { LS.set("ui", S); }
 function fillSelect(el, opts, val) { el.innerHTML = opts.map(o => `<option value="${esc(o[0])}">${esc(o[1])}</option>`).join(""); el.value = val; if (el.value !== String(val)) el.value = opts[0][0]; return el.value; }
@@ -480,14 +506,20 @@ function render() {
   if (subOnly) S.year = 2027;
   [...fYear.options].forEach(o => { o.disabled = subOnly && o.value === "2026"; });
   fYear.value = String(S.year);
-  lScen.classList.toggle("hidden", S.year !== 2027);
+  { const u = (TAB_INFO[S.tab] || {}).f || []; lScen.classList.toggle("hidden", !(u.indexOf("scen") >= 0 && (S.year === 2027 || u.indexOf("year") < 0))); }
   fScen.value = S.scen;
   S.scope = fillSelect(fScope, scopes().map(x => [x, x === "全公司" ? "全公司" : x]), S.scope);
   S.period = fillSelect(fPeriod, periods(), S.period);
   fTheme.value = S.theme || "";
   const allowed = TABS.filter(t => !(isLimited() && t[0] === "compare") && !(t[0] === "data" && !canManage()));
   if (!allowed.some(t => t[0] === S.tab)) S.tab = "overview";
-  tabs.innerHTML = allowed.map(t => `<button class="${t[0] === S.tab ? "on" : ""}" data-tab="${t[0]}">${t[1]}</button>`).join("");
+  const ok = id => allowed.some(t => t[0] === id);
+  tabs.innerHTML = NAV.map(n => { const ts = n.t.filter(t => ok(t[0])); if (!ts.length) return "";
+    return `<div class="navg"><div class="navg-h">${n.g}<span>${n.d}</span></div><div class="navg-b">${ts.map(t => `<button class="${t[0] === S.tab ? "on" : ""}" data-tab="${t[0]}" title="${esc(TAB_INFO[t[0]].q)}">${t[1]}</button>`).join("")}</div></div>`; }).join("");
+  // 上方篩選：本頁沒用到的變灰並停用
+  const use = (TAB_INFO[S.tab] || {}).f || [];
+  [["year", fYear], ["scope", fScope], ["period", fPeriod]].forEach(([k, el]) => { const on = use.indexOf(k) >= 0 && !(k === "scope" && isLimited()); el.disabled = !on || (k === "year" && subOnly); el.parentNode.classList.toggle("foff", !on); el.parentNode.title = on ? "" : "這一頁不使用「" + FILTER_LABEL[k] + "」，請用頁面內的選項"; });
+  fScope.disabled = fScope.disabled || isLimited();
   const c = closed2027();
   subline.textContent = (SYNC ? SYNC + "　" : "") + (S.year === 2026
     ? "資料來源：財務處 115 年 1-10 月綜合損益表（公司別、部門別）"
@@ -500,8 +532,12 @@ function render() {
   save();
 }
 function banner() {
-  const r = role();
-  return `<div class="banner">目前角色：<b>${esc(r.name)}</b>${r.all ? "，可檢視全公司與各處。" : "，僅能檢視本處數字與填寫本處季度建議。"}
+  const r = role(), I = TAB_INFO[S.tab] || {}, nm = (TABS.find(t => t[0] === S.tab) || ["", ""])[1], grp = (NAV.find(n => n.t.some(t => t[0] === S.tab)) || {}).g || "";
+  const fl = (I.f || []).filter(k => !(k === "scope" && isLimited()) && !(k === "scen" && S.year !== 2027 && (I.f || []).indexOf("year") >= 0)).map(k => FILTER_LABEL[k]);
+  return `<div class="pageintro"><div class="pi-t"><span class="tag">${grp}</span><b>${nm}</b>　<span>這頁回答：${esc(I.q || "")}</span></div>
+  <div class="small pi-h">${esc(I.how || "")}</div>
+  <div class="small muted">本頁套用的上方篩選：${fl.length ? fl.join("、") : "無（請用頁面內的選項）"}</div></div>
+  <div class="banner">目前角色：<b>${esc(r.name)}</b>${r.all ? "，可檢視全公司與各處。" : "，僅能檢視本處數字與填寫本處季度建議。"}
   ${ONLINE ? (ADMIN ? "你是編輯者，可切換角色預覽各人看到的畫面，並在「資料管理」指派角色。" : "角色由擁有者指派。") + "注意：處別篩選只限制畫面顯示，頁面本身仍含全公司數字，請只分享給可信任的主管。" : "本機版以角色切換示範權限；上線版依登入帳號套用角色。"}</div>`;
 }
 document.addEventListener("change", e => {
