@@ -142,6 +142,8 @@ details.card > summary { cursor: pointer; }
 .upgo { font-size: 15px; padding: 8px 22px; }
 .upfinish { text-align: center; padding: 30px 16px; } .upbig { width: 64px; height: 64px; border-radius: 50%; background: var(--good); color: #fff; font-size: 34px; display: grid; place-items: center; margin: 0 auto 8px; }
 @media (max-width: 640px) { .upsteps { flex-direction: column; } .upsteps li { border-radius: 0 !important; border-left: 1px solid var(--line) !important; } }
+.be-in[readonly] { background: var(--surface-2); color: var(--text-2); cursor: not-allowed; }
+.be-lknote { color: var(--accent); margin-top: 2px; } .be-rate { width: 68px; padding: 1px 4px; font-size: 12px; }
 .feed { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
 .feed > div { background: var(--surface-2); border-radius: 8px; padding: 10px 12px; }
 .feed ul { margin: 6px 0 0; padding-left: 18px; }
@@ -1069,6 +1071,19 @@ const BE_GROUPS = [["營收處", ["業務處", "房管處", "工程處", "短租
 let BE_DRAFT = null;   // { scen, dept, rows: {code: [12]} }：尚未儲存的修改
 const beCanEdit = () => canManage();
 function beBase(scen, d) { const h = ((BUD[scen] || {})[d]) || {}; const o = {}; Object.keys(h).forEach(c => { o[c] = h[c].slice(); }); return o; }
+// 人事費用連動：保險費、退休金、伙食費 = 6010 薪資 × 比率（比率預設取本處已存預算的比例，沒有就用全公司比例）
+const BE_LINK = { "6100": "保險費", "658000": "退休金", "6180": "伙食費" };
+const beLinkOn = () => S.beLink !== false;
+function beRate(scen, d, code) {
+  if (BE_DRAFT && BE_DRAFT.scen === scen && BE_DRAFT.dept === d && BE_DRAFT.rates && BE_DRAFT.rates[code] != null) return BE_DRAFT.rates[code];
+  const s = (hh, c) => ((hh || {})[c] || []).reduce((a, b) => a + (+b || 0), 0);
+  const hh = (BUD[scen] || {})[d], base = s(hh, "6010");
+  if (base > 0 && s(hh, code) > 0) return s(hh, code) / base;
+  let A = 0, B = 0; Object.values(BUD2027[scen] || {}).forEach(x => { A += s(x, code); B += s(x, "6010"); });
+  return B ? A / B : 0;
+}
+function beApplyLink(D, code) { const sal = D.rows["6010"] || Array(12).fill(0), r = beRate(D.scen, D.dept, code); D.rows[code] = sal.map(v => Math.round((+v || 0) * r)); }
+function beShowRow(D, code) { const tr = main.querySelector(`tr[data-code="${code}"]`); if (tr) tr.querySelectorAll("[data-m]").forEach((el, i) => { if (el.tagName === "INPUT") el.value = D.rows[code][i] ? D.rows[code][i] : ""; }); }
 function beRows(scen, d) { return BE_DRAFT && BE_DRAFT.scen === scen && BE_DRAFT.dept === d ? BE_DRAFT.rows : beBase(scen, d); }
 const beSecs = () => [{ t: "營業收入", f: a => a.sec === "rev" }, { t: "營業成本", f: a => a.sec === "cogs" }]
   .concat(NATURES.map(n => ({ t: "營業費用｜" + n, f: a => a.sec === "opx" && a.nature === n }))).concat([{ t: "營業外收支", f: a => a.sec === "nin" || a.sec === "nex" }]);
@@ -1081,7 +1096,8 @@ VIEWS.budedit = () => {
   const acc = OPS_SUB.indexOf(d) >= 0 ? "營運處" : d;          // 2026 會計帳的部門
   const a26 = actual([acc], M12, 2026);
   const used26 = c => !!a26[c];
-  const inBud = c => rows[c] && rows[c].some(v => v);
+  const inBud = c => (rows[c] && rows[c].some(v => v)) || (BE_LINK[c] && beLinkOn() && inBudSal());
+  const inBudSal = () => rows["6010"] && rows["6010"].some(v => v);
   const showAll = !!S.beAll, onlyBud = !!S.beOnlyBud;
   const dirty = !!(BE_DRAFT && BE_DRAFT.scen === scen && BE_DRAFT.dept === d);
   const isSub = acc !== d;
@@ -1094,10 +1110,10 @@ VIEWS.budedit = () => {
       const m = rows[a.code] || Array(12).fill(0), tot = m.reduce((x, y) => x + (+y || 0), 0), x = a26[a.code] || 0, an = x / N26() * 12;
       const tag = used26(a.code) ? (inBud(a.code) ? "" : '<span class="tag" title="2026 有入帳，但 2027 還沒有編預算">2026 有用、未編預算</span>') : (inBud(a.code) ? '<span class="tag" title="2026 沒有入帳，2027 新編">2027 新增</span>' : "");
       return `<tr data-code="${a.code}" data-sec="${a.sec}"><td class="code">${a.code}</td>
-        <td class="l be-name"><b>${a.name}</b> ${tag}<div class="small muted">${esc(a.desc)}</div>${COA_TIPS[a.code] ? `<div class="small" style="color:var(--text-2)">提醒｜${esc(COA_TIPS[a.code])}</div>` : ""}</td>
+        <td class="l be-name"><b>${a.name}</b> ${tag}<div class="small muted">${esc(a.desc)}</div>${edit && beLinkOn() && BE_LINK[a.code] ? `<div class="small be-lknote">🔗 跟著 6010 薪資連動：薪資 × <input class="be-rate" type="number" step="0.01" min="0" data-rate="${a.code}" value="${(beRate(scen, d, a.code) * 100).toFixed(2)}" aria-label="${a.name}占薪資比率">%</div>` : ""}${edit && beLinkOn() && a.code === "6010" ? `<div class="small be-lknote">🔗 改這一列，保險費、退休金、伙食費會自動跟著算</div>` : ""}${COA_TIPS[a.code] ? `<div class="small" style="color:var(--text-2)">提醒｜${esc(COA_TIPS[a.code])}</div>` : ""}</td>
         <td>${x ? fmt(x) : "—"}</td><td class="muted">${x ? fmt(an) : "—"}</td>
-        ${m.map((v, i) => `<td class="be-c">${edit ? `<input class="be-in" type="number" step="1" data-m="${i}" value="${v ? Math.round(v) : ""}" placeholder="0" aria-label="${a.code} ${i + 1} 月">` : (v ? fmt(v) : '<span class="muted">—</span>')}</td>`).join("")}
-        <td class="be-c">${edit ? `<input class="be-in be-y" type="number" step="1" data-y="1" value="${tot ? Math.round(tot) : ""}" placeholder="0" title="輸入全年金額會平均分到 12 個月" aria-label="${a.code} 全年">` : `<b>${fmt(tot)}</b>`}</td>
+        ${m.map((v, i) => `<td class="be-c">${edit ? `<input class="be-in" type="number" step="1" data-m="${i}" value="${v ? Math.round(v) : ""}" placeholder="0" aria-label="${a.code} ${i + 1} 月"${beLinkOn() && BE_LINK[a.code] ? ' readonly tabindex="-1" title="由薪資連動計算；要手動填請先取消上方「人事費用連動」"' : ""}>` : (v ? fmt(v) : '<span class="muted">—</span>')}</td>`).join("")}
+        <td class="be-c">${edit ? `<input class="be-in be-y" type="number" step="1" data-y="1" value="${tot ? Math.round(tot) : ""}" placeholder="0" title="輸入全年金額會平均分到 12 個月" aria-label="${a.code} 全年"${beLinkOn() && BE_LINK[a.code] ? ' readonly tabindex="-1"' : ""}>` : `<b>${fmt(tot)}</b>`}</td>
         <td class="be-g">${beGrowth(tot, an)}</td></tr>`;
     }).join("") + `<tr class="tot" data-sub="${esc(s.t)}"><td></td><td class="l">${s.t}合計</td><td></td><td></td>${M12.map(i => `<td data-sm="${i - 1}"></td>`).join("")}<td data-sm="y"></td><td></td></tr>`;
   });
@@ -1110,6 +1126,7 @@ VIEWS.budedit = () => {
     ${chips}
     ${isSub ? `<div class="ins info small" style="margin-top:10px"><b>${esc(d)}在 2026 年沒有自己的帳</b>2026 年的費用都記在「營運處」，這裡的 2026 欄是營運處五處合計，只能當參考。</div>` : ""}
     <div class="row" style="margin-top:10px;align-items:center">
+      ${edit ? `<label class="small" style="flex-direction:row;display:flex;gap:6px;align-items:center" title="改 6010 薪資時，保險費、退休金、伙食費依比率自動重算"><input type="checkbox" id="beLink" ${beLinkOn() ? "checked" : ""}> <b>人事費用連動</b>（改薪資 → 保險費、退休金、伙食費自動算）</label>` : ""}
       <label class="small" style="flex-direction:row;display:flex;gap:6px;align-items:center"><input type="checkbox" id="beOnlyBud" ${onlyBud ? "checked" : ""}> 只看已編預算的科目</label>
       <label class="small" style="flex-direction:row;display:flex;gap:6px;align-items:center"><input type="checkbox" id="beAll" ${showAll ? "checked" : ""}> 顯示全部會計科目（要新增科目時勾選）</label>
       ${edit ? `<span style="flex:1"></span><span id="beState" class="small ${dirty ? "neg" : "muted"}">${dirty ? "有尚未儲存的修改" : "沒有未儲存的修改"}</span>
@@ -1148,6 +1165,7 @@ function beMarkDirty() {
 AFTER.budedit = () => {
   main.querySelectorAll("[data-bed]").forEach(b => b.onclick = () => { if (BE_DRAFT && !confirm0()) return; S.beDept = b.dataset.bed; render(); });
   const sc = document.getElementById("beScen"); if (sc) sc.onchange = () => { S.scen = sc.value; render(); };
+  const lkb = document.getElementById("beLink"); if (lkb) lkb.onchange = () => { S.beLink = lkb.checked; render(); };
   ["beAll", "beOnlyBud"].forEach(id => { const el = document.getElementById(id); if (el) el.onchange = () => { S[id] = el.checked; render(); }; });
   const lim = isLimited(), list = BE_GROUPS.reduce((s, g) => s.concat(g[1]), []);
   const d = lim ? role().dept : (list.indexOf(S.beDept) >= 0 ? S.beDept : "短租處"); S.beDept = d;
@@ -1159,7 +1177,12 @@ AFTER.budedit = () => {
       for (let i = 0; i < 12; i++) m[i] = i < 11 ? each : v - each * 11;
       tr.querySelectorAll("[data-m]").forEach((el, i) => { el.value = m[i] ? m[i] : ""; });
     } else m[+inp.dataset.m] = Math.round(+inp.value || 0);
+    if (code === "6010" && beLinkOn()) Object.keys(BE_LINK).forEach(c => { beApplyLink(D, c); beShowRow(D, c); });
     beMarkDirty(); beRecalc();
+  }));
+  main.querySelectorAll(".be-rate").forEach(inp => inp.addEventListener("input", () => {
+    const D = draft(), c = inp.dataset.rate; D.rates = D.rates || {}; D.rates[c] = Math.max(0, +inp.value || 0) / 100;
+    beApplyLink(D, c); beShowRow(D, c); beMarkDirty(); beRecalc();
   }));
   const save = document.getElementById("beSave");
   if (save) save.onclick = async () => {
